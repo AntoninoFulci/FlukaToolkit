@@ -1,4 +1,6 @@
 import os
+import shlex
+import subprocess
 from unittest.mock import mock_open, patch
 
 import pytest
@@ -30,9 +32,31 @@ def test_validate_accepts_valid_time():
     BACKEND.validate(make_args(time="1-00:00:00"))
 
 
+def test_validate_accepts_maximum_time():
+    BACKEND.validate(make_args(time="4-00:00:00"))
+
+
 def test_validate_rejects_time_over_max():
-    with pytest.raises(ValueError, match="4-00:00:00"):
-        BACKEND.validate(make_args(time="5-00:00:00"))
+    with pytest.raises(ValueError, match=r"lsf.*time.*4-00:00:00"):
+        BACKEND.validate(make_args(time="4-00:00:01"))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("mem", "1G"),
+        ("mem", "0"),
+        ("ntasks", 0),
+        ("ntasks", True),
+        ("time", "0-00:00:00"),
+        ("time", "0-24:00:00"),
+        ("time", "0-00:60:00"),
+        ("queue", "normal\n#BSUB -q evil"),
+    ],
+)
+def test_validate_rejects_invalid_resource(field, value):
+    with pytest.raises(ValueError, match=rf"lsf.*{field}"):
+        BACKEND.validate(make_args(**{field: value}))
 
 
 def test_generate_script_creates_sh_file(tmp_path):
@@ -42,14 +66,27 @@ def test_generate_script_creates_sh_file(tmp_path):
     assert os.path.isfile(script)
 
 
-def test_generate_script_contains_bsub_directives(tmp_path):
-    job_info = JobInfo("sim_0001.inp", 1, "/usr/local/fluka/bin", None)
-    args = make_args(queue="myqueue", mem="2000", ntasks=2, time="2-00:00:00")
-    content = open(BACKEND.generate_script(job_info, str(tmp_path), args)).read()
-    assert "#BSUB" in content
-    assert "myqueue" in content
-    assert "2000" in content
-    assert "rfluka -M 1" in content
+def test_generate_script_quotes_shell_arguments_and_has_valid_syntax(tmp_path):
+    job_dir = tmp_path / "job dir ' $semi;"
+    job_dir.mkdir()
+    custom_exe = "/custom exe/'quoted;$"
+    job_info = JobInfo("sim file;$.inp", 1, "/fluka bin/$root", custom_exe)
+
+    script = BACKEND.generate_script(job_info, str(job_dir), make_args())
+    content = open(script).read()
+
+    assert "#BSUB" not in content
+    command_line = next(line for line in content.splitlines() if "rfluka" in line)
+    assert shlex.split(command_line) == [
+        "/fluka bin/$root/rfluka",
+        "-M",
+        "1",
+        "-e",
+        custom_exe,
+        str(job_dir / "sim file;$.inp"),
+    ]
+    result = subprocess.run(["bash", "-n", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_generate_script_includes_custom_exe(tmp_path):
@@ -81,7 +118,41 @@ def test_submit_calls_bsub():
             mock_run.return_value.stdout = "Job <12345> is submitted"
             result = BACKEND.submit("/tmp/job_0001.sh", job_info, make_args(dry_run=False))
     assert "12345" in result
-    assert mock_run.call_args[0][0] == ["bsub"]
+    assert mock_run.call_args[0][0][0] == "bsub"
+
+
+def test_submit_passes_all_scheduler_metadata_as_argv():
+    job_info = JobInfo("sim 0001.inp", 1, "/opt/fluka/bin", None)
+    args = make_args(queue="my queue", mem="2000", ntasks=2, time="2-00:00:00")
+    opened = mock_open(read_data="#!/bin/bash\n")
+    with patch("builtins.open", opened):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "Job <12345> is submitted"
+            BACKEND.submit("/tmp/job dir/job.sh", job_info, args)
+
+    assert run.call_args.args[0] == [
+        "bsub",
+        "-J",
+        "sim 0001.inp",
+        "-n",
+        "2",
+        "-R",
+        "select[mem>2000]rusage[mem=2000]",
+        "-W",
+        "2-00:00:00",
+        "-o",
+        "/tmp/job dir/%J.out",
+        "-e",
+        "/tmp/job dir/%J.err",
+        "-q",
+        "my queue",
+    ]
+    assert run.call_args.kwargs == {
+        "stdin": opened.return_value.__enter__.return_value,
+        "capture_output": True,
+        "text": True,
+    }
 
 
 def test_submit_raises_on_failure():

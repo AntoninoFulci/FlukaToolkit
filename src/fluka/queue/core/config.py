@@ -1,11 +1,12 @@
 from argparse import ArgumentParser
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-from fluka.queue.backends.base import QueueBackend
+from fluka.queue.backends.base import SCHEDULER_RESOURCE_KEYS, QueueBackend
 
 # general-section keys (see fluka.run.simconfig.GENERAL_KEYS) that are mapped
 # to typed fields explicitly below rather than blindly overlaid onto the
@@ -60,8 +61,25 @@ class SubmissionConfig:
             normalized["stdout"] = normalized["output"]
         if "error" in normalized and "stderr" not in normalized:
             normalized["stderr"] = normalized["error"]
+        if "condor_max_runtime" in normalized:
+            normalized["time"] = normalized.pop("condor_max_runtime")
         known = {field.name for field in fields(cls)}
         return cls(**{key: value for key, value in normalized.items() if key in known})
+
+
+def _configured_resource_keys(values: Mapping[str, Any]) -> frozenset[str]:
+    return frozenset(key for key in values if key in SCHEDULER_RESOURCE_KEYS)
+
+
+def _config_relative_path(value: Any, config_dir: Path) -> str:
+    path = Path(value)
+    return str(path if path.is_absolute() else config_dir / path)
+
+
+def _resolve_legacy_paths(values: dict[str, Any], config_dir: Path) -> None:
+    for key in ("input", "output_dir", "custom_exe", "farm_out"):
+        if values.get(key):
+            values[key] = _config_relative_path(values[key], config_dir)
 
 
 def _parser_defaults(backend: QueueBackend) -> dict[str, Any]:
@@ -97,7 +115,11 @@ def _validate_submission_values(values: dict[str, Any], source: str) -> None:
 
 
 def load_submission_config(path: str, backends: dict[str, QueueBackend]) -> SubmissionConfig:
-    with open(path) as f:
+    config_path = Path(path)
+    config_dir = (
+        config_path.parent if config_path.is_absolute() else Path.cwd() / config_path.parent
+    )
+    with config_path.open() as f:
         data = yaml.safe_load(f)
 
     if not isinstance(data, dict):
@@ -117,6 +139,8 @@ def load_submission_config(path: str, backends: dict[str, QueueBackend]) -> Subm
         legacy_values["stdout"] = legacy_values.pop("output")
     if "error" in legacy_values:
         legacy_values["stderr"] = legacy_values.pop("error")
+    backend.validate_resource_keys(backend_name, _configured_resource_keys(legacy_values))
+    _resolve_legacy_paths(legacy_values, config_dir)
     defaults.update(legacy_values)
     defaults["backend"] = backend_name
     _validate_submission_values(defaults, f"in {path!r}")
@@ -143,6 +167,7 @@ def submission_config_from_view(view: dict, backends: dict[str, QueueBackend]) -
     normalized_view = dict(view)
     if "error" in normalized_view and "stderr" not in normalized_view:
         normalized_view["stderr"] = normalized_view["error"]
+    backend.validate_resource_keys(backend_name, _configured_resource_keys(normalized_view))
     # overlay backend arg defaults with any matching keys present in the view
     # (mem/time/ntasks/nodes/gres/ncpu/disk/queue/farm_out, ...), skipping the
     # general-mapped keys that are set explicitly below.

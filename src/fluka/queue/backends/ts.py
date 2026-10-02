@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 
 class TSBackend(QueueBackend):
+    supported_resource_keys = frozenset()
+
     def add_args(self, parser: ArgumentParser) -> None:
         pass
 
@@ -22,7 +24,7 @@ class TSBackend(QueueBackend):
         return None
 
     def submit(self, script_path: str | None, job_info: JobInfo, args: "SubmissionConfig") -> str:
-        fluka_parts = ["rfluka", "-M", "1"]
+        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
         if job_info.use_dpm:
             fluka_parts.append("-d")
         elif job_info.custom_exe is not None:

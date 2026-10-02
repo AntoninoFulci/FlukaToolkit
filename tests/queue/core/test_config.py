@@ -24,16 +24,6 @@ def _write_sim(tmp_path, **overrides):
         "submit": {
             "njobs": 2,
             "max_parallel": 10,
-            "mem": "1500",
-            "time": "1-00:00:00",
-            "ntasks": 1,
-            "nodes": 1,
-            "gres": "disk:1G",
-            "ncpu": 1,
-            "disk": 100000,
-            "condor_max_runtime": 86400,
-            "queue": None,
-            "farm_out": "/farm_out",
         },
     }
     for section, patch_ in overrides.items():
@@ -52,7 +42,7 @@ def test_load_ts_minimal(tmp_path):
     path = make_yaml(tmp_path, {"backend": "ts", "input": "sim.inp", "njobs": 5})
     args = load_yaml_config(path, backends)
     assert args.backend == "ts"
-    assert args.input == "sim.inp"
+    assert args.input == str(tmp_path / "sim.inp")
     assert args.njobs == 5
     assert args.dry_run is False
     assert args.custom_exe is None
@@ -128,6 +118,112 @@ def test_custom_exe_parsed(tmp_path):
     )
     args = load_yaml_config(path, backends)
     assert args.custom_exe == "/path/to/exe"
+
+
+def test_legacy_paths_resolve_relative_to_yaml(tmp_path):
+    from fluka.queue.backends.slurm import SlurmBackend
+    from fluka.queue.core.config import load_submission_config
+
+    path = make_yaml(
+        tmp_path,
+        {
+            "backend": "slurm",
+            "input": "inputs/sim.inp",
+            "njobs": 1,
+            "output_dir": "run output",
+            "custom_exe": "bin/custom exe",
+            "farm_out": "farm output",
+        },
+    )
+    args = load_submission_config(path, {"slurm": SlurmBackend()})
+
+    assert args.input == str(tmp_path / "inputs/sim.inp")
+    assert args.output_dir == str(tmp_path / "run output")
+    assert args.custom_exe == str(tmp_path / "bin/custom exe")
+    assert args.farm_out == str(tmp_path / "farm output")
+
+
+def test_legacy_condor_output_patterns_remain_initialdir_relative(tmp_path):
+    from fluka.queue.backends.htcondor import HTCondorBackend
+    from fluka.queue.core.config import load_submission_config
+
+    path = make_yaml(
+        tmp_path,
+        {
+            "backend": "condor",
+            "input": "sim.inp",
+            "njobs": 1,
+            "output": "logs/job.out",
+            "error": "logs/job.err",
+            "log": "logs/job.log",
+        },
+    )
+    args = load_submission_config(path, {"condor": HTCondorBackend()})
+
+    assert args.stdout == "logs/job.out"
+    assert args.stderr == "logs/job.err"
+    assert args.log == "logs/job.log"
+
+
+def test_legacy_condor_max_runtime_maps_to_time_with_alias_precedence(tmp_path):
+    from fluka.queue.backends.htcondor import HTCondorBackend
+    from fluka.queue.core.config import load_submission_config
+
+    backend = HTCondorBackend()
+    path = make_yaml(
+        tmp_path,
+        {
+            "backend": "condor",
+            "input": "sim.inp",
+            "njobs": 1,
+            "time": 12345,
+            "condor_max_runtime": 23456,
+        },
+    )
+
+    args = load_submission_config(path, {"condor": backend})
+
+    assert args.time == 23456
+
+
+def test_legacy_condor_max_runtime_is_validated_as_time(tmp_path):
+    from fluka.queue.backends.htcondor import HTCondorBackend
+    from fluka.queue.core.config import load_submission_config
+
+    backend = HTCondorBackend()
+    path = make_yaml(
+        tmp_path,
+        {
+            "backend": "condor",
+            "input": "sim.inp",
+            "njobs": 1,
+            "condor_max_runtime": 345601,
+        },
+    )
+    args = load_submission_config(path, {"condor": backend})
+
+    with pytest.raises(ValueError, match=r"htcondor.*time.*345601"):
+        backend.validate(args)
+
+
+def test_legacy_rejects_explicit_resource_for_wrong_backend(tmp_path):
+    from fluka.queue.backends.lsf import LSFBackend
+    from fluka.queue.core.config import load_submission_config
+
+    path = make_yaml(
+        tmp_path,
+        {"backend": "lsf", "input": "sim.inp", "njobs": 1, "nodes": 2},
+    )
+    with pytest.raises(ValueError, match=r"lsf.*unsupported.*nodes"):
+        load_submission_config(path, {"lsf": LSFBackend()})
+
+
+def test_backend_defaults_do_not_count_as_explicit_resources(tmp_path):
+    from fluka.queue.backends.ts import TSBackend
+    from fluka.queue.core.config import load_submission_config
+
+    path = make_yaml(tmp_path, {"backend": "ts", "input": "sim.inp", "njobs": 1})
+    assert load_submission_config(path, {"ts": TSBackend()}).backend == "ts"
 
 
 def test_missing_backend_raises(tmp_path):
@@ -238,7 +334,19 @@ def test_build_submit_args_backend_resource_fields(tmp_path):
     from fluka.queue.core.config import build_submit_args
 
     backends = {"slurm": SlurmBackend()}
-    p = _write_sim(tmp_path, general={"backend": "slurm"}, submit={"queue": "production"})
+    p = _write_sim(
+        tmp_path,
+        general={"backend": "slurm"},
+        submit={
+            "queue": "production",
+            "mem": "1500",
+            "time": "1-00:00:00",
+            "ntasks": 1,
+            "nodes": 1,
+            "gres": "disk:1G",
+            "farm_out": "/farm_out",
+        },
+    )
     view = resolve(p, "submit")
 
     args = build_submit_args(view, backends)
@@ -251,6 +359,34 @@ def test_build_submit_args_backend_resource_fields(tmp_path):
     assert args.nodes == 1
     assert args.gres == "disk:1G"
     assert args.farm_out == "/farm_out"
+
+
+@pytest.mark.parametrize(
+    ("backend_name", "resource"),
+    [("ts", {"mem": "2000"}), ("lsf", {"nodes": 2})],
+)
+def test_build_submit_args_rejects_explicit_resource_for_wrong_backend(
+    tmp_path, backend_name, resource
+):
+    from fluka.queue.backends.registry import new_backends
+    from fluka.queue.core.config import build_submit_args
+
+    p = _write_sim(tmp_path, general={"backend": backend_name}, submit=resource)
+    with pytest.raises(ValueError, match=rf"{backend_name}.*unsupported"):
+        build_submit_args(resolve(p, "submit"), new_backends())
+
+
+def test_build_submit_args_maps_condor_max_runtime_to_time(tmp_path):
+    from fluka.queue.backends.htcondor import HTCondorBackend
+    from fluka.queue.core.config import build_submit_args
+
+    p = _write_sim(
+        tmp_path,
+        general={"backend": "condor"},
+        submit={"condor_max_runtime": 12345},
+    )
+    args = build_submit_args(resolve(p, "submit"), {"condor": HTCondorBackend()})
+    assert args.time == 12345
 
 
 def test_build_submit_args_njobs_from_submit_section(tmp_path):

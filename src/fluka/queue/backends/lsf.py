@@ -1,10 +1,18 @@
 import os
+import shlex
 import subprocess
 from argparse import ArgumentParser
+from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING
 
-from fluka.queue.backends.base import JobInfo, QueueBackend
+from fluka.queue.backends.base import (
+    JobInfo,
+    QueueBackend,
+    validate_positive_int,
+    validate_positive_memory,
+    validate_safe_text,
+)
 from fluka.queue.core.display import COLORS
 from fluka.queue.core.utils import parse_time_to_seconds
 
@@ -19,26 +27,22 @@ _MAX_TIME_SECONDS = parse_time_to_seconds(_MAX_TIME)
 _SCRIPT_TEMPLATE = Template("""\
 #!/bin/bash
 
-#BSUB -J $input
-#BSUB -n $ntasks
-#BSUB -R "select[mem>$mem]rusage[mem=$mem]"
-#BSUB -W $time
-#BSUB -o $job_dir/%J.out
-#BSUB -e $job_dir/%J.err
-#BSUB -q $queue
+JOB_DIR=$job_dir
 
-cd $job_dir
+cd "$$JOB_DIR"
 
 echo
 echo Launching FLUKA run...
-$fluka_command $job_dir/$input
+$fluka_command
 rc=$$?
-echo "FLUKA_STATUS rc=$$rc" > $job_dir/.fluka_status
+echo "FLUKA_STATUS rc=$$rc" > "$$JOB_DIR/.fluka_status"
 exit "$$rc"
 """)
 
 
 class LSFBackend(QueueBackend):
+    supported_resource_keys = frozenset({"queue", "mem", "ntasks", "time"})
+
     def add_args(self, parser: ArgumentParser) -> None:
         parser.add_argument(
             "-q",
@@ -70,26 +74,35 @@ class LSFBackend(QueueBackend):
         )
 
     def validate(self, args: "SubmissionConfig") -> None:
+        validate_safe_text("lsf", "queue", args.queue)
+        validate_positive_memory("lsf", "mem", args.mem)
+        validate_positive_int("lsf", "ntasks", args.ntasks)
         if not isinstance(args.time, str):
-            raise ValueError("Il time limit LSF deve usare il formato D-HH:MM:SS")
-        if parse_time_to_seconds(args.time) > _MAX_TIME_SECONDS:
-            raise ValueError(f"Il time limit non puo' superare {_MAX_TIME}")
+            raise ValueError(f"lsf: invalid time={args.time!r}; expected D-HH:MM:SS")
+        try:
+            seconds = parse_time_to_seconds(args.time)
+        except ValueError as error:
+            raise ValueError(f"lsf: invalid time={args.time!r}; expected D-HH:MM:SS") from error
+        if seconds <= 0 or seconds > _MAX_TIME_SECONDS:
+            raise ValueError(
+                f"lsf: invalid time={args.time!r}; expected positive and <= {_MAX_TIME}"
+            )
 
     def generate_script(self, job_info: JobInfo, job_dir: str, args: "SubmissionConfig") -> str:
-        fluka_cmd = f"{job_info.fluka_path}/rfluka -M 1"
+        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
         if job_info.use_dpm:
-            fluka_cmd += " -d"
+            fluka_parts.append("-d")
         elif job_info.custom_exe is not None:
-            fluka_cmd += f" -e {job_info.custom_exe}"
+            fluka_parts.extend(["-e", job_info.custom_exe])
+
+        input_path = Path(job_info.input_file)
+        if not input_path.is_absolute():
+            input_path = Path(job_dir) / input_path
+        fluka_parts.append(str(input_path))
 
         content = _SCRIPT_TEMPLATE.substitute(
-            input=job_info.input_file,
-            fluka_command=fluka_cmd,
-            job_dir=job_dir,
-            mem=args.mem,
-            ntasks=args.ntasks,
-            time=args.time,
-            queue=args.queue,
+            fluka_command=shlex.join(fluka_parts),
+            job_dir=shlex.quote(job_dir),
         )
         script_path = os.path.join(job_dir, f"job_{job_info.iteration:04d}.sh")
         with open(script_path, "w") as f:
@@ -100,10 +113,29 @@ class LSFBackend(QueueBackend):
     def submit(self, script_path: str | None, job_info: JobInfo, args: "SubmissionConfig") -> str:
         if script_path is None:
             raise RuntimeError("LSFBackend requires a script file (script_path cannot be None)")
+        script = Path(script_path)
+        job_dir = script.parent if script.is_absolute() else Path.cwd() / script.parent
+        command = [
+            "bsub",
+            "-J",
+            job_info.input_file,
+            "-n",
+            str(args.ntasks),
+            "-R",
+            f"select[mem>{args.mem}]rusage[mem={args.mem}]",
+            "-W",
+            str(args.time),
+            "-o",
+            str(job_dir / "%J.out"),
+            "-e",
+            str(job_dir / "%J.err"),
+            "-q",
+            str(args.queue),
+        ]
         if args.dry_run:
-            return f"[dry run] bsub < {script_path}"
+            return f"[dry run] {shlex.join(command)} < {shlex.quote(script_path)}"
         with open(script_path) as script_file:
-            result = subprocess.run(["bsub"], stdin=script_file, capture_output=True, text=True)
+            result = subprocess.run(command, stdin=script_file, capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip())
         return result.stdout.strip()

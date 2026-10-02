@@ -107,5 +107,6 @@ def submit_jobs(
         backend = available[config.backend]
     except KeyError as error:
         raise ValueError(f"Backend sconosciuto: {config.backend!r}") from error
+    backend.validate(config)
     prepared = prepare_jobs(config, fluka_path)
     return submit_prepared(config, prepared, backend)

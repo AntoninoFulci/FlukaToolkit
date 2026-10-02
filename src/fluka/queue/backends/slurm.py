@@ -1,10 +1,18 @@
 import os
+import shlex
 import subprocess
 from argparse import ArgumentParser
+from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING
 
-from fluka.queue.backends.base import JobInfo, QueueBackend
+from fluka.queue.backends.base import (
+    JobInfo,
+    QueueBackend,
+    validate_positive_int,
+    validate_positive_memory,
+    validate_safe_text,
+)
 from fluka.queue.core.display import COLORS
 from fluka.queue.core.utils import parse_time_to_seconds
 
@@ -19,41 +27,39 @@ _MAX_TIME_SECONDS = parse_time_to_seconds(_MAX_TIME)
 _SCRIPT_TEMPLATE = Template("""\
 #!/bin/bash
 
-#SBATCH --job-name=$input
-#SBATCH --nodes=$nodes
-#SBATCH --mem=$mem
-#SBATCH --ntasks=$ntasks
-#SBATCH --time=$time
-#SBATCH --gres=$gres
-#SBATCH --output=$farm_out/%u/%x-%j-%N.out
-#SBATCH --error=$farm_out/%u/%x-%j-%N.err
+FARM_OUT=$farm_out
+JOB_DIR=$job_dir
 
-cd /scratch/slurm/$$SLURM_JOB_ID
+cd "/scratch/slurm/$$SLURM_JOB_ID"
 
 # copia il .err di FLUKA ogni 30 secondi
 while true; do
-    cp fluka_*/*.err $farm_out/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID-live.err 2>/dev/null
+    cp fluka_*/*.err "$$FARM_OUT/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID-live.err" 2>/dev/null
     sleep 30
 done &
 WATCHER_PID=$$!
 
 echo
 echo Launching FLUKA run...
-$fluka_command $job_dir/$input
+$fluka_command
 rc=$$?
-echo "FLUKA_STATUS rc=$$rc" > $farm_out/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID.fluka_status
+echo "FLUKA_STATUS rc=$$rc" > "$$FARM_OUT/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID.fluka_status"
 
 kill $$WATCHER_PID 2>/dev/null
 
 echo
-echo Job completed. Transferring files to $job_dir
+echo "Job completed. Transferring files to $$JOB_DIR"
 
-mv ./*.root $job_dir
+mv ./*.root "$$JOB_DIR"
 exit "$$rc"
 """)
 
 
 class SlurmBackend(QueueBackend):
+    supported_resource_keys = frozenset(
+        {"queue", "mem", "ntasks", "nodes", "time", "gres", "farm_out"}
+    )
+
     def add_args(self, parser: ArgumentParser) -> None:
         parser.add_argument(
             "-q",
@@ -107,28 +113,39 @@ class SlurmBackend(QueueBackend):
         )
 
     def validate(self, args: "SubmissionConfig") -> None:
+        validate_safe_text("slurm", "queue", args.queue)
+        validate_positive_memory("slurm", "mem", args.mem)
+        validate_positive_int("slurm", "ntasks", args.ntasks)
+        validate_positive_int("slurm", "nodes", args.nodes)
+        validate_safe_text("slurm", "gres", args.gres)
+        validate_safe_text("slurm", "farm_out", args.farm_out)
         if not isinstance(args.time, str):
-            raise ValueError("Il time limit SLURM deve usare il formato D-HH:MM:SS")
-        if parse_time_to_seconds(args.time) > _MAX_TIME_SECONDS:
-            raise ValueError(f"Il time limit non puo' superare {_MAX_TIME}")
+            raise ValueError(f"slurm: invalid time={args.time!r}; expected D-HH:MM:SS")
+        try:
+            seconds = parse_time_to_seconds(args.time)
+        except ValueError as error:
+            raise ValueError(f"slurm: invalid time={args.time!r}; expected D-HH:MM:SS") from error
+        if seconds <= 0 or seconds > _MAX_TIME_SECONDS:
+            raise ValueError(
+                f"slurm: invalid time={args.time!r}; expected positive and <= {_MAX_TIME}"
+            )
 
     def generate_script(self, job_info: JobInfo, job_dir: str, args: "SubmissionConfig") -> str:
-        fluka_cmd = f"{job_info.fluka_path}/rfluka -M 1"
+        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
         if job_info.use_dpm:
-            fluka_cmd += " -d"
+            fluka_parts.append("-d")
         elif job_info.custom_exe is not None:
-            fluka_cmd += f" -e {job_info.custom_exe}"
+            fluka_parts.extend(["-e", job_info.custom_exe])
+
+        input_path = Path(job_info.input_file)
+        if not input_path.is_absolute():
+            input_path = Path(job_dir) / input_path
+        fluka_parts.append(str(input_path))
 
         content = _SCRIPT_TEMPLATE.substitute(
-            input=job_info.input_file,
-            fluka_command=fluka_cmd,
-            job_dir=job_dir,
-            mem=args.mem,
-            ntasks=args.ntasks,
-            nodes=args.nodes,
-            time=args.time,
-            gres=args.gres,
-            farm_out=args.farm_out,
+            fluka_command=shlex.join(fluka_parts),
+            job_dir=shlex.quote(job_dir),
+            farm_out=shlex.quote(args.farm_out),
         )
         script_path = os.path.join(job_dir, f"job_{job_info.iteration:04d}.sh")
         with open(script_path, "w") as f:
@@ -139,11 +156,24 @@ class SlurmBackend(QueueBackend):
     def submit(self, script_path: str | None, job_info: JobInfo, args: "SubmissionConfig") -> str:
         if script_path is None:
             raise RuntimeError("SlurmBackend requires a script file (script_path cannot be None)")
+        output_path = str(Path(args.farm_out) / "%u/%x-%j-%N.out")
+        error_path = str(Path(args.farm_out) / "%u/%x-%j-%N.err")
+        command = [
+            "sbatch",
+            f"--job-name={job_info.input_file}",
+            f"--nodes={args.nodes}",
+            f"--mem={args.mem}",
+            f"--ntasks={args.ntasks}",
+            f"--time={args.time}",
+            f"--gres={args.gres}",
+            f"--output={output_path}",
+            f"--error={error_path}",
+            f"--partition={args.queue}",
+            script_path,
+        ]
         if args.dry_run:
-            return f"[dry run] sbatch --partition={args.queue} {script_path}"
-        result = subprocess.run(
-            ["sbatch", f"--partition={args.queue}", script_path], capture_output=True, text=True
-        )
+            return f"[dry run] {shlex.join(command)}"
+        result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip())
         return result.stdout.strip()

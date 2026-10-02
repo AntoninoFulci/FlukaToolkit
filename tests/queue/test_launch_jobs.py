@@ -345,6 +345,9 @@ def test_submit_jobs_aborts_on_duplicate_seeds(tmp_path, monkeypatch):
     submitted = []
 
     class StubBackend:
+        def validate(self, args):
+            pass
+
         def generate_script(self, job_info, job_dir, args):
             return None
 

@@ -19,8 +19,13 @@ def _config(backend):
         ncpu=2,
         disk=100000,
         condor_max_runtime=86400,
+        transfer_files="yes",
+        stdout="job_$(Cluster)_$(Process).out",
+        stderr="job_$(Cluster)_$(Process).err",
+        log="job_$(Cluster)_$(Process).log",
         max_parallel=4,
         farm_out="/farm_out",
+        configured_resources=frozenset(),
     )
     fluka = SimpleNamespace(custom_executable=None, use_dpm=False)
     return SimpleNamespace(execution=execution, fluka=fluka)
@@ -60,6 +65,61 @@ def test_build_submission_config_condor_defaults_universe():
     assert config.queue == "vanilla"
     assert config.ncpu == 2
     assert config.time == 86400
+    assert config.transfer_files == "yes"
+    assert config.stdout == "job_$(Cluster)_$(Process).out"
+    assert config.stderr == "job_$(Cluster)_$(Process).err"
+    assert config.log == "job_$(Cluster)_$(Process).log"
+
+
+@pytest.mark.parametrize(
+    ("configured", "time", "condor_max_runtime", "expected"),
+    [
+        (frozenset({"time", "condor_max_runtime"}), 123, 456, 456),
+        (frozenset({"time"}), 123, 86400, 123),
+        (frozenset(), "2-00:00:00", 999, 86400),
+    ],
+)
+def test_build_submission_config_condor_runtime_precedence(
+    configured, time, condor_max_runtime, expected
+):
+    cfg = _config("condor")
+    cfg.execution.configured_resources = configured
+    cfg.execution.time = time
+    cfg.execution.condor_max_runtime = condor_max_runtime
+
+    submission = queue_adapter._build_submission_config("condor", cfg, dry_run=True)
+
+    assert submission.time == expected
+
+
+def test_build_submission_config_condor_propagates_submit_fields():
+    cfg = _config("condor")
+    cfg.execution.transfer_files = "if_needed"
+    cfg.execution.stdout = "logs/custom.out"
+    cfg.execution.stderr = "logs/custom.err"
+    cfg.execution.log = "logs/custom.log"
+
+    submission = queue_adapter._build_submission_config("condor", cfg, dry_run=True)
+
+    assert submission.transfer_files == "if_needed"
+    assert submission.stdout == "logs/custom.out"
+    assert submission.stderr == "logs/custom.err"
+    assert submission.log == "logs/custom.log"
+
+
+def test_manifest_extra_uses_effective_condor_patterns(tmp_path):
+    cfg = _config("condor")
+    cfg.execution.stdout = "logs/custom.out"
+    cfg.execution.stderr = "logs/custom.err"
+    cfg.execution.log = "logs/custom.log"
+
+    extra = queue_adapter.manifest_extra("condor", cfg, tmp_path, "simulation.inp")
+
+    assert extra == {
+        "output": "logs/custom.out",
+        "error": "logs/custom.err",
+        "log": "logs/custom.log",
+    }
 
 
 def test_submit_run_slurm_dry_run(tmp_path):
@@ -151,6 +211,24 @@ def test_build_submission_config_lsf_has_expected_values():
     assert config.mem == "2000"
     assert config.ntasks == 1
     assert config.time == "2-00:00:00"
+
+
+def test_submit_run_rejects_resource_not_supported_by_backend(tmp_path):
+    run_dir = tmp_path / "run_0001"
+    run_dir.mkdir()
+    cfg = _config("lsf")
+    cfg.execution.configured_resources = frozenset({"nodes"})
+
+    with pytest.raises(ValueError, match=r"lsf.*unsupported.*nodes"):
+        queue_adapter.submit_run(
+            backend_name="lsf",
+            config=cfg,
+            run_dir=run_dir,
+            inp_filename="simulation.inp",
+            iteration=1,
+            fluka_bin="/fake/fluka/bin",
+            dry_run=True,
+        )
 
 
 def test_submit_run_condor_dry_run(tmp_path):

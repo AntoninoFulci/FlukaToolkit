@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,6 +14,23 @@ from fluka.grid.seeds import find_duplicate_seeds, next_seed, scan_used_seeds
 from fluka.grid.workspace import create_run_workspace, patch_inp, reseed_inp
 from fluka.run.manifest import Job, manifest_path_for, parse_job_id, record_job
 from fluka.run.simconfig import resolve
+
+
+@dataclass(frozen=True, slots=True)
+class GridSubmissionFailure:
+    combo: str
+    run_idx: int
+    run_name: str
+    error: OSError | RuntimeError
+
+
+class GridSubmissionBatchError(RuntimeError):
+    def __init__(self, failures: tuple[GridSubmissionFailure, ...]):
+        self.failures = failures
+        details = "\n".join(
+            f"- {failure.combo}/{failure.run_name}: {failure.error}" for failure in failures
+        )
+        super().__init__(f"{len(failures)} grid submission(s) failed:\n{details}")
 
 
 def _parse_args():
@@ -92,9 +110,10 @@ def _set_ts_slots(max_parallel: int) -> None:
     subprocess.run(["ts", "-S", str(max_parallel)], check=False)
 
 
-def _submit_combo(params, config, rfluka_bin, args) -> None:
+def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailure, ...]:
     name = combo_name(params)
     n_runs = config.grid.runs_per_combo
+    failures: list[GridSubmissionFailure] = []
 
     # Phase 1: prepare every run (dir + patched .inp + unique seed)
     used = scan_used_seeds(config.output_dir)
@@ -125,15 +144,19 @@ def _submit_combo(params, config, rfluka_bin, args) -> None:
 
     # Phase 3: submit every run via FlukaQueueSub (submit-only; no monitoring here)
     for i, run_name, run_dir, inp_path in prepared:
-        job_id = queue_adapter.submit_run(
-            backend_name=config.execution.backend,
-            config=config,
-            run_dir=run_dir,
-            inp_filename=inp_path.name,
-            iteration=i,
-            fluka_bin=str(rfluka_bin),
-            dry_run=args.dry_run,
-        )
+        try:
+            job_id = queue_adapter.submit_run(
+                backend_name=config.execution.backend,
+                config=config,
+                run_dir=run_dir,
+                inp_filename=inp_path.name,
+                iteration=i,
+                fluka_bin=str(rfluka_bin),
+                dry_run=args.dry_run,
+            )
+        except (OSError, RuntimeError) as error:
+            failures.append(GridSubmissionFailure(name, i, run_name, error))
+            continue
         print(f"[{config.execution.backend}] {name}/{run_name}: {job_id}")
         if not args.dry_run:
             record_job(
@@ -151,11 +174,13 @@ def _submit_combo(params, config, rfluka_bin, args) -> None:
                 ),
             )
 
+    submitted = n_runs - len(failures)
     print(
-        f"Submitted {name}: {n_runs} runs via {config.execution.backend}. "
+        f"Submitted {name}: {submitted}/{n_runs} runs via {config.execution.backend}. "
         f"Monitoring, post-processing and analysis are handled by FlukaQueueSub / "
         f"FlukaIsotopeAnalysis."
     )
+    return tuple(failures)
 
 
 def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
@@ -164,6 +189,8 @@ def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
     This is the reusable seam for other entrypoints (e.g. `fluka.cli.grid`)
     that already have a `Config` object and don't want to go through argv.
     """
+    queue_adapter.validate_execution_config(config, dry_run=dry_run)
+
     from types import SimpleNamespace
 
     args = SimpleNamespace(dry_run=dry_run, reset=reset, config=config.fluka.input)
@@ -187,8 +214,12 @@ def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
     if config.execution.backend == "ts" and not dry_run:
         _set_ts_slots(config.execution.max_parallel)
 
+    failures: list[GridSubmissionFailure] = []
     for params in generate_combinations(config.grid.parameters):
-        _submit_combo(params, config, rfluka_bin, args)
+        failures.extend(_submit_combo(params, config, rfluka_bin, args))
+
+    if failures:
+        raise GridSubmissionBatchError(tuple(failures))
 
 
 def main() -> None:

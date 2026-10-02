@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -7,8 +8,23 @@ from fluka.queue.core.config import SubmissionConfig
 from fluka.queue.service import (
     PreparedJob,
     SubmissionBatchError,
+    submit_jobs,
     submit_prepared,
 )
+
+
+def test_submit_jobs_validates_before_prepare(monkeypatch):
+    backend = Mock()
+    backend.validate.side_effect = ValueError("slurm: invalid nodes=True")
+    prepare = Mock()
+    monkeypatch.setattr("fluka.queue.service.prepare_jobs", prepare)
+    config = SubmissionConfig(backend="slurm", input="sim.inp", njobs=1, nodes=True)
+
+    with pytest.raises(ValueError, match="nodes"):
+        submit_jobs(config, "/fluka", {"slurm": backend})
+
+    backend.validate.assert_called_once_with(config)
+    prepare.assert_not_called()
 
 
 def test_submit_prepared_attempts_all_jobs_then_raises(tmp_path):

@@ -18,6 +18,9 @@ def test_submit_jobs_allocates_unique_seeds(tmp_path, monkeypatch):
     monkeypatch.setattr(service.fluka, "generate_input", spy_generate)
 
     class StubBackend:
+        def validate(self, args):
+            pass
+
         def generate_script(self, job_info, job_dir, args):
             return None
 

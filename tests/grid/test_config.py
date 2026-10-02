@@ -25,16 +25,6 @@ def _write_sim(tmp_path, **overrides):
         "submit": {
             "njobs": 2,
             "max_parallel": 10,
-            "mem": "1500",
-            "time": "1-00:00:00",
-            "ntasks": 1,
-            "nodes": 1,
-            "gres": "disk:1G",
-            "ncpu": 1,
-            "disk": 100000,
-            "condor_max_runtime": 86400,
-            "queue": None,
-            "farm_out": "/farm_out",
         },
         "grid": {
             "parameters": {"beame": [0.1]},
@@ -60,9 +50,38 @@ def test_load_config_from_v2_view(tmp_path):
     assert cfg.execution.backend == "ts"
     assert cfg.execution.max_parallel == 10
     assert cfg.execution.farm_out == "/farm_out"
+    assert cfg.execution.configured_resources == frozenset()
     assert cfg.grid.parameters == {"beame": [0.1]}
     assert cfg.grid.runs_per_combo == 2
     assert cfg.fluka.primaries == 1000
+
+
+def test_load_config_tracks_only_explicit_scheduler_resources(tmp_path):
+    (tmp_path / "example.inp").write_text("#define beame 0.5\nSTOP\n")
+    p = _write_sim(
+        tmp_path,
+        general={"backend": "slurm"},
+        submit={"mem": "2200", "farm_out": "farm output"},
+    )
+    cfg = load_config(resolve(p, "grid"))
+    assert cfg.execution.configured_resources == frozenset({"mem", "farm_out"})
+    assert cfg.execution.farm_out == str(tmp_path / "farm output")
+
+
+def test_load_config_preserves_resource_types_for_backend_validation(tmp_path):
+    """Loader must not turn invalid YAML scalars into valid scheduler values."""
+    (tmp_path / "example.inp").write_text("#define beame 0.5\nSTOP\n")
+    p = _write_sim(
+        tmp_path,
+        general={"backend": "slurm"},
+        submit={"nodes": True, "ntasks": 1.9, "ncpu": True},
+    )
+
+    cfg = load_config(resolve(p, "grid"))
+
+    assert cfg.execution.nodes is True
+    assert cfg.execution.ntasks == 1.9
+    assert cfg.execution.ncpu is True
 
 
 MINIMAL_INP = """\

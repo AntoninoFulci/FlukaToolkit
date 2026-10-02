@@ -1,11 +1,18 @@
 import os
+import shlex
 import subprocess
 from argparse import ArgumentParser
 from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING
 
-from fluka.queue.backends.base import JobInfo, QueueBackend
+from fluka.queue.backends.base import (
+    JobInfo,
+    QueueBackend,
+    validate_positive_int,
+    validate_positive_memory,
+    validate_safe_text,
+)
 from fluka.queue.core.display import COLORS
 
 if TYPE_CHECKING:
@@ -23,7 +30,7 @@ _SCRIPT_TEMPLATE = Template("""\
 
 . /cvmfs/sft.cern.ch/lcg/views/setupViews.sh LCG_97python3 x86_64-centos7-gcc9-opt
 
-$fluka_command $input
+$fluka_command
 rc=$$?
 echo "FLUKA_STATUS rc=$$rc" > .fluka_status
 exit "$$rc"
@@ -31,6 +38,21 @@ exit "$$rc"
 
 
 class HTCondorBackend(QueueBackend):
+    supported_resource_keys = frozenset(
+        {
+            "queue",
+            "mem",
+            "ncpu",
+            "disk",
+            "time",
+            "condor_max_runtime",
+            "transfer_files",
+            "stdout",
+            "stderr",
+            "log",
+        }
+    )
+
     def add_args(self, parser: ArgumentParser) -> None:
         parser.add_argument(
             "-q",
@@ -98,21 +120,36 @@ class HTCondorBackend(QueueBackend):
         )
 
     def validate(self, args: "SubmissionConfig") -> None:
-        if not isinstance(args.time, int):
-            raise ValueError("Il time limit HTCondor deve essere espresso in secondi")
+        validate_safe_text("htcondor", "queue", args.queue)
+        validate_positive_memory("htcondor", "mem", args.mem)
+        validate_positive_int("htcondor", "ncpu", args.ncpu)
+        validate_positive_int("htcondor", "disk", args.disk)
+        validate_positive_int("htcondor", "time", args.time)
+        assert isinstance(args.time, int)
         if args.time > _MAX_TIME:
-            raise ValueError(f"Il time limit non puo' superare {_MAX_TIME} secondi")
+            raise ValueError(
+                f"htcondor: invalid time={args.time!r}; expected <= {_MAX_TIME} seconds"
+            )
+        validate_safe_text("htcondor", "transfer_files", args.transfer_files)
+        if args.transfer_files.casefold() not in {"yes", "no", "if_needed"}:
+            raise ValueError(
+                "htcondor: invalid "
+                f"transfer_files={args.transfer_files!r}; expected yes, no, or if_needed"
+            )
+        validate_safe_text("htcondor", "stdout", args.stdout)
+        validate_safe_text("htcondor", "stderr", args.stderr)
+        validate_safe_text("htcondor", "log", args.log)
 
     def generate_script(self, job_info: JobInfo, job_dir: str, args: "SubmissionConfig") -> str:
-        fluka_cmd = f"{job_info.fluka_path}/rfluka -M 1"
+        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
         if job_info.use_dpm:
-            fluka_cmd += " -d"
+            fluka_parts.append("-d")
         elif job_info.custom_exe is not None:
-            fluka_cmd += f" -e {job_info.custom_exe}"
+            fluka_parts.extend(["-e", job_info.custom_exe])
+        fluka_parts.append(job_info.input_file)
 
         content = _SCRIPT_TEMPLATE.substitute(
-            fluka_command=fluka_cmd,
-            input=job_info.input_file,
+            fluka_command=shlex.join(fluka_parts),
         )
         script_path = os.path.join(job_dir, f"job_{job_info.iteration:04d}.sh")
         with open(script_path, "w") as f:

@@ -109,6 +109,18 @@ fresh unique seeds and continues submitting — it does not abort. (This
 differs from the `fluka-submit` / `launch_jobs.py` path, which aborts on
 duplicate seeds.)
 
+## Submission failures
+
+A scheduler failure for one prepared run does not block independent runs or
+later parameter combinations. `fluka-grid` attempts every prepared submission,
+records only successful jobs in `.fluka_manifest.json`, then reports each
+failure with its combination, run, and scheduler error. Any collected failure
+makes the command exit non-zero after all submission attempts finish.
+
+Configuration, workspace preparation, and seed-processing errors still stop
+immediately because no independent scheduler submission has started for that
+failed unit of work.
+
 ## DPM
 
 Set `fluka.use_dpm: true` to launch with the DPMJET/RQMD executable

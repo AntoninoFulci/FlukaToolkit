@@ -78,6 +78,72 @@ def test_ts_slots_set_before_submit(tmp_path):
     assert any(call.args and call.args[0][:2] == ["ts", "-S"] for call in mock_sub.call_args_list)
 
 
+def test_run_config_validates_execution_before_any_side_effect(tmp_path, monkeypatch):
+    cfg_path = make_project(tmp_path, backend="ts")
+    raw = yaml.safe_load(cfg_path.read_text())
+    raw["submit"]["mem"] = "2000"
+    cfg_path.write_text(yaml.dump(raw))
+    config = run_grid.load_config(run_grid.resolve(cfg_path, "grid"))
+    config.output_dir.mkdir()
+    marker = config.output_dir / "keep.txt"
+    marker.write_text("keep")
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("side effect happened before execution validation")
+
+    monkeypatch.setattr("builtins.input", unexpected)
+    monkeypatch.setattr(Path, "mkdir", unexpected)
+    monkeypatch.setattr(run_grid, "_resolve_rfluka", unexpected)
+    monkeypatch.setattr(run_grid, "_print_summary", unexpected)
+    monkeypatch.setattr(run_grid, "_set_ts_slots", unexpected)
+    monkeypatch.setattr(run_grid, "create_run_workspace", unexpected)
+    monkeypatch.setattr(run_grid, "patch_inp", unexpected)
+
+    with pytest.raises(ValueError, match=r"ts.*unsupported.*mem"):
+        run_grid.run_config(config, reset=True)
+
+    assert marker.read_text() == "keep"
+
+
+def test_run_config_aggregates_failures_after_all_combinations(tmp_path, monkeypatch):
+    cfg_path = make_project(
+        tmp_path,
+        backend="slurm",
+        runs_per_combo=2,
+        params={"beame": [0.05, 0.1]},
+    )
+    config = run_grid.load_config(run_grid.resolve(cfg_path, "grid"))
+    attempted = []
+
+    def submit(**kwargs):
+        combo = Path(kwargs["run_dir"]).parent.name
+        run_idx = kwargs["iteration"]
+        attempted.append((combo, run_idx))
+        if (combo, run_idx) in {("beame0.05", 2), ("beame0.1", 1)}:
+            raise RuntimeError(f"queue down for {combo}/{run_idx}")
+        return f"Submitted batch job {len(attempted)}"
+
+    monkeypatch.setattr(run_grid, "_resolve_rfluka", lambda cfg: Path("/fake/bin"))
+    monkeypatch.setattr(run_grid, "_print_summary", lambda config, args, rfluka: None)
+    monkeypatch.setattr(run_grid.queue_adapter, "submit_run", submit)
+
+    with pytest.raises(run_grid.GridSubmissionBatchError) as exc:
+        run_grid.run_config(config)
+
+    assert attempted == [
+        ("beame0.05", 1),
+        ("beame0.05", 2),
+        ("beame0.1", 1),
+        ("beame0.1", 2),
+    ]
+    assert [
+        (failure.combo, failure.run_idx, str(failure.error)) for failure in exc.value.failures
+    ] == [
+        ("beame0.05", 2, "queue down for beame0.05/2"),
+        ("beame0.1", 1, "queue down for beame0.1/1"),
+    ]
+
+
 def test_reset_deletes_output_dir(tmp_path, monkeypatch):
     cfg_path = make_project(tmp_path)
     results = tmp_path / "results"
@@ -172,6 +238,31 @@ def test_submit_combo_calls_adapter_per_run(tmp_path):
         run_grid._submit_combo({"beame": 0.1}, cfg, Path("/fake/bin"), args)
     assert m.call_count == 2
     assert all(c.kwargs["backend_name"] == "slurm" for c in m.call_args_list)
+
+
+def test_submit_combo_attempts_later_runs_and_returns_failure_context(tmp_path):
+    cfg = _make_cfg(tmp_path, backend="slurm", runs_per_combo=3)
+    args = MagicMock(dry_run=False)
+    attempted = []
+
+    def submit(**kwargs):
+        attempted.append(kwargs["iteration"])
+        if kwargs["iteration"] == 2:
+            raise RuntimeError("queue down")
+        return f"Submitted batch job {1000 + kwargs['iteration']}"
+
+    with patch.object(run_grid.queue_adapter, "submit_run", side_effect=submit):
+        failures = run_grid._submit_combo({"beame": 0.1}, cfg, Path("/fake/bin"), args)
+
+    assert attempted == [1, 2, 3]
+    assert len(failures) == 1
+    failure = failures[0]
+    assert (failure.combo, failure.run_idx, failure.run_name) == (
+        "beame0.1",
+        2,
+        "run_0002",
+    )
+    assert str(failure.error) == "queue down"
 
 
 def test_submit_combo_allocates_unique_seeds(tmp_path):

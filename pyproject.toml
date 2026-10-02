@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "setuptools>=61",
     "pytest>=8",
     "pytest-cov>=5",
     "build>=1",

@@ -1,14 +1,60 @@
 import re as _re
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
     from fluka.queue.core.config import SubmissionConfig
 
 _SENTINEL_RE = _re.compile(r"FLUKA_STATUS rc=(-?\d+)")
+
+SCHEDULER_RESOURCE_KEYS = frozenset(
+    {
+        "queue",
+        "mem",
+        "ntasks",
+        "nodes",
+        "time",
+        "gres",
+        "farm_out",
+        "ncpu",
+        "disk",
+        "condor_max_runtime",
+        "transfer_files",
+        "stdout",
+        "stderr",
+        "log",
+    }
+)
+
+
+def _resource_error(backend: str, field: str, value: object, expected: str) -> ValueError:
+    return ValueError(f"{backend}: invalid {field}={value!r}; expected {expected}")
+
+
+def validate_positive_int(backend: str, field: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise _resource_error(backend, field, value, "a positive integer")
+
+
+def validate_positive_memory(backend: str, field: str, value: object) -> None:
+    if isinstance(value, bool):
+        raise _resource_error(backend, field, value, "positive decimal MB")
+    text = str(value)
+    if not text.isdecimal() or int(text) <= 0:
+        raise _resource_error(backend, field, value, "positive decimal MB")
+
+
+def validate_safe_text(backend: str, field: str, value: object) -> None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise _resource_error(backend, field, value, "non-empty text without control characters")
 
 
 def read_sentinel(path) -> tuple[bool, int] | None:
@@ -32,6 +78,14 @@ class JobInfo:
 
 
 class QueueBackend(ABC):
+    supported_resource_keys: ClassVar[frozenset[str]] = frozenset()
+
+    def validate_resource_keys(self, backend_name: str, configured_keys: Collection[str]) -> None:
+        unsupported = sorted(set(configured_keys) - self.supported_resource_keys)
+        if unsupported:
+            joined = ", ".join(unsupported)
+            raise ValueError(f"{backend_name}: unsupported resource key(s): {joined}")
+
     def job_state(self, job, args=None) -> tuple[str, str]:
         from fluka.run.status import DONE, FAIL, PENDING, RUNNING, UNKNOWN  # noqa: F401
 

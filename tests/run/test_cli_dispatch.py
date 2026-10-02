@@ -2,8 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from fluka.cli import submit
+from fluka.cli import grid, submit
 from fluka.cli._common import load_sim, resolve
+from fluka.grid.run import GridSubmissionBatchError, GridSubmissionFailure
 from fluka.queue.service import (
     SubmissionBatchError,
     SubmissionFailure,
@@ -48,6 +49,29 @@ def test_submit_grid_does_not_submit_base_input_after_grid(monkeypatch):
     monkeypatch.setattr(submit, "run_sim", lambda path: calls.append(("submit", path)))
     submit.main()
     assert calls == [("grid", Path("sim.yaml"))]
+
+
+def test_grid_main_reports_all_submission_failures_and_exits_one(monkeypatch, capsys):
+    error = GridSubmissionBatchError(
+        (
+            GridSubmissionFailure("beame0.05", 2, "run_0002", RuntimeError("queue down")),
+            GridSubmissionFailure("beame0.1", 1, "run_0001", FileNotFoundError("sbatch missing")),
+        )
+    )
+    monkeypatch.setattr(
+        grid,
+        "run_sim",
+        lambda path: (_ for _ in ()).throw(error),
+    )
+    monkeypatch.setattr("sys.argv", ["fluka-grid", "sim.yaml"])
+
+    with pytest.raises(SystemExit) as exc:
+        grid.main()
+
+    assert exc.value.code == 1
+    stderr = capsys.readouterr().err
+    assert "beame0.05/run_0002: queue down" in stderr
+    assert "beame0.1/run_0001: sbatch missing" in stderr
 
 
 def test_collect_sim_raises_on_nonzero_result(monkeypatch):

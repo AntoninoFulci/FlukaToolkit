@@ -55,6 +55,23 @@ def test_resolve_paths_relative_to_config_dir(tmp_path):
     assert Path(g["output"]) == (tmp_path / "results")
 
 
+def test_resolve_farm_out_relative_to_config_dir(tmp_path):
+    p = _write(tmp_path, BASE.replace('mem: "1500"', "farm_out: farm results"))
+    view = resolve(p, "submit")
+    assert Path(view["farm_out"]) == tmp_path / "farm results"
+
+
+def test_resolve_paths_stay_absolute_after_cwd_change(tmp_path, monkeypatch):
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    _write(config_dir, BASE)
+    monkeypatch.chdir(tmp_path)
+    view = resolve(Path("configs/sim.yaml"), "submit")
+    monkeypatch.chdir(tmp_path.parent)
+    assert Path(view["input"]) == config_dir / "example.inp"
+    assert Path(view["input"]).is_absolute()
+
+
 def test_resolve_missing_tool_section(tmp_path):
     p = _write(tmp_path, BASE)
     # analysis section absent -> resolve still returns general-only view (no crash);

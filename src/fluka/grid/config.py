@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from fluka.queue.backends.base import SCHEDULER_RESOURCE_KEYS
 
 
 @dataclass
@@ -34,7 +36,12 @@ class ExecutionConfig:
     ncpu: int = 1  # condor only
     disk: int = 100000  # condor request_disk (kB)
     condor_max_runtime: int = 86400  # condor +MaxRuntime (seconds)
+    transfer_files: str = "yes"
+    stdout: str = "job_$(Cluster)_$(Process).out"
+    stderr: str = "job_$(Cluster)_$(Process).err"
+    log: str = "job_$(Cluster)_$(Process).log"
     farm_out: str = "/farm_out"  # slurm: accessible out/err/sentinel dir
+    configured_resources: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass
@@ -64,15 +71,20 @@ def load_config(view: dict) -> Config:
             max_parallel=int(view.get("max_parallel", 1)),
             backend=view.get("backend", "ts"),
             queue=view.get("queue"),
-            mem=str(view.get("mem", "1500")),
+            mem=view.get("mem", "1500"),
             time=view.get("time", "1-00:00:00"),
-            ntasks=int(view.get("ntasks", 1)),
-            nodes=int(view.get("nodes", 1)),
+            ntasks=view.get("ntasks", 1),
+            nodes=view.get("nodes", 1),
             gres=view.get("gres", "disk:1G"),
-            ncpu=int(view.get("ncpu", 1)),
-            disk=int(view.get("disk", 100000)),
-            condor_max_runtime=int(view.get("condor_max_runtime", 86400)),
+            ncpu=view.get("ncpu", 1),
+            disk=view.get("disk", 100000),
+            condor_max_runtime=view.get("condor_max_runtime", 86400),
+            transfer_files=view.get("transfer_files", "yes"),
+            stdout=view.get("stdout", "job_$(Cluster)_$(Process).out"),
+            stderr=view.get("stderr", "job_$(Cluster)_$(Process).err"),
+            log=view.get("log", "job_$(Cluster)_$(Process).log"),
             farm_out=view.get("farm_out", "/farm_out"),
+            configured_resources=frozenset(key for key in view if key in SCHEDULER_RESOURCE_KEYS),
         ),
     )
 

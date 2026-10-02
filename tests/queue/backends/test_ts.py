@@ -1,3 +1,4 @@
+import shlex
 from unittest.mock import patch
 
 import pytest
@@ -47,6 +48,16 @@ def test_submit_dry_run_with_custom_exe():
     job_info = JobInfo("sim_0001.inp", 1, "/usr/local/fluka/bin", "/path/to/exe")
     result = BACKEND.submit(None, job_info, make_args(dry_run=True, custom_exe="/path/to/exe"))
     assert "-e /path/to/exe" in result
+
+
+def test_submit_uses_configured_fluka_bin_and_quotes_custom_exe(tmp_path):
+    job_dir = tmp_path / "job dir"
+    job_dir.mkdir()
+    exe = "/custom/exe with 'quote;$"
+    info = JobInfo(str(job_dir / "sim.inp"), 1, "/fluka bin", exe)
+    result = BACKEND.submit(None, info, make_args(dry_run=True, custom_exe=exe))
+    assert shlex.quote("/fluka bin/rfluka") in result
+    assert shlex.quote(exe) in result
 
 
 def test_submit_absolute_input_runs_from_its_job_directory(tmp_path):

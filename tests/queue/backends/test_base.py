@@ -1,6 +1,12 @@
 import pytest
 
-from fluka.queue.backends.base import JobInfo, QueueBackend
+from fluka.queue.backends.base import (
+    JobInfo,
+    QueueBackend,
+    validate_positive_int,
+    validate_positive_memory,
+    validate_safe_text,
+)
 from fluka.queue.backends.registry import BACKEND_TYPES, new_backends
 from fluka.queue.core.config import SubmissionConfig
 
@@ -23,6 +29,10 @@ class ConcreteBackend(QueueBackend):
 
     def set_priority_queue(self, args, queue_name):
         pass
+
+
+class ResourceBackend(ConcreteBackend):
+    supported_resource_keys = frozenset({"mem", "time"})
 
 
 def test_jobinfo_fields():
@@ -50,3 +60,31 @@ def test_registry_exposes_all_supported_backends():
     assert all(
         isinstance(instances[name], backend_type) for name, backend_type in BACKEND_TYPES.items()
     )
+
+
+def test_validate_resource_keys_accepts_supported_and_defaults():
+    ResourceBackend().validate_resource_keys("demo", {"mem"})
+    ResourceBackend().validate_resource_keys("demo", set())
+
+
+def test_validate_resource_keys_rejects_known_unsupported_key():
+    with pytest.raises(ValueError, match=r"demo.*unsupported.*nodes"):
+        ResourceBackend().validate_resource_keys("demo", {"nodes"})
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, "1"])
+def test_validate_positive_int_rejects_non_positive_or_non_int(value):
+    with pytest.raises(ValueError, match=r"slurm.*nodes"):
+        validate_positive_int("slurm", "nodes", value)
+
+
+@pytest.mark.parametrize("value", ["", "0", "-1", "1G", True])
+def test_validate_positive_memory_rejects_non_decimal_mb(value):
+    with pytest.raises(ValueError, match=r"lsf.*mem"):
+        validate_positive_memory("lsf", "mem", value)
+
+
+@pytest.mark.parametrize("value", ["", "prod\n#error", "prod\x00x", "prod\tq"])
+def test_validate_safe_text_rejects_empty_or_control_text(value):
+    with pytest.raises(ValueError, match=r"slurm.*queue"):
+        validate_safe_text("slurm", "queue", value)
