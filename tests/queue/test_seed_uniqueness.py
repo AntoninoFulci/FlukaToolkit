@@ -27,6 +27,9 @@ def test_submit_jobs_allocates_unique_seeds(tmp_path, monkeypatch):
         def submit(self, script_path, job_info, args):
             return "ok"
 
+        def manifest_extra(self, job_info, job_dir, args):
+            return {}
+
     backends = {"stub": StubBackend()}
 
     src = tmp_path / "sim.inp"
