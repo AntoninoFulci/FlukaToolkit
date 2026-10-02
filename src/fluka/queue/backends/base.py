@@ -86,6 +86,14 @@ class QueueBackend(ABC):
             joined = ", ".join(unsupported)
             raise ValueError(f"{backend_name}: unsupported resource key(s): {joined}")
 
+    def manifest_extra(
+        self,
+        job_info: JobInfo,
+        job_dir: str | _Path,
+        args: "SubmissionConfig",
+    ) -> dict[str, object]:
+        return {}
+
     def job_state(self, job, args=None) -> tuple[str, str]:
         from fluka.run.status import DONE, FAIL, PENDING, RUNNING, UNKNOWN  # noqa: F401
 

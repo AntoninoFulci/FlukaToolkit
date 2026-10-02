@@ -153,6 +153,11 @@ class LSFBackend(QueueBackend):
             [" ", f"{C['B']}FLUKA folder{C['RE']}", f"{C['B']}{fluka_folder}{C['RE']}"],
         ]
 
+    def manifest_extra(
+        self, job_info: JobInfo, job_dir: str | Path, args: "SubmissionConfig"
+    ) -> dict[str, object]:
+        return {"job_dir": str(job_dir)}
+
     def set_priority_queue(self, args: "SubmissionConfig", queue_name: str) -> None:
         args.queue = queue_name
 

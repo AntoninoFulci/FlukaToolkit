@@ -53,6 +53,14 @@ def test_concrete_backend_instantiates():
     assert b.submit(None, JobInfo("f", 1, "/p", None), config) == "submitted"
 
 
+def test_manifest_extra_defaults_to_empty_mapping(tmp_path):
+    backend = ConcreteBackend()
+    config = SubmissionConfig(backend="ts", input="sim.inp", njobs=1)
+    info = JobInfo("sim_0001.inp", 1, "/fluka", None)
+
+    assert backend.manifest_extra(info, tmp_path, config) == {}
+
+
 def test_registry_exposes_all_supported_backends():
     assert set(BACKEND_TYPES) == {"ts", "slurm", "lsf", "condor"}
     instances = new_backends()

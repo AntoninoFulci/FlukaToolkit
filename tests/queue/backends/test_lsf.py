@@ -32,6 +32,12 @@ def test_validate_accepts_valid_time():
     BACKEND.validate(make_args(time="1-00:00:00"))
 
 
+def test_manifest_extra_records_lsf_job_directory(tmp_path):
+    info = JobInfo("sim_0001.inp", 1, "/fluka", None)
+
+    assert BACKEND.manifest_extra(info, tmp_path, make_args()) == {"job_dir": str(tmp_path)}
+
+
 def test_validate_accepts_maximum_time():
     BACKEND.validate(make_args(time="4-00:00:00"))
 

@@ -211,6 +211,15 @@ class HTCondorBackend(QueueBackend):
             ["--log", f"{C['Y']}Log file{C['RE']}", f"{C['Y']}{args.log}{C['RE']}"],
         ]
 
+    def manifest_extra(
+        self, job_info: JobInfo, job_dir: str | Path, args: "SubmissionConfig"
+    ) -> dict[str, object]:
+        return {
+            "output": args.stdout,
+            "error": args.stderr,
+            "log": args.log,
+        }
+
     def set_priority_queue(self, args: "SubmissionConfig", queue_name: str) -> None:
         # HTCondor usa 'universe', non una partizione/coda nominata; l'override viene ignorato.
         import logging as _logging

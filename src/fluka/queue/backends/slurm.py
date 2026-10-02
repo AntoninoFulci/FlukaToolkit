@@ -1,3 +1,4 @@
+import getpass
 import os
 import shlex
 import subprocess
@@ -192,6 +193,15 @@ class SlurmBackend(QueueBackend):
             [" ", f"{C['B']}FLUKA bin{C['RE']}", f"{C['B']}{fluka_path}{C['RE']}"],
             [" ", f"{C['B']}FLUKA folder{C['RE']}", f"{C['B']}{fluka_folder}{C['RE']}"],
         ]
+
+    def manifest_extra(
+        self, job_info: JobInfo, job_dir: str | Path, args: "SubmissionConfig"
+    ) -> dict[str, object]:
+        return {
+            "farm_out": args.farm_out,
+            "user": getpass.getuser(),
+            "job_name": Path(job_info.input_file).name,
+        }
 
     def set_priority_queue(self, args: "SubmissionConfig", queue_name: str) -> None:
         args.queue = queue_name

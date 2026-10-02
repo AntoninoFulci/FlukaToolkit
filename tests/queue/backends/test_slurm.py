@@ -1,3 +1,4 @@
+import getpass
 import os
 import shlex
 import subprocess
@@ -33,6 +34,16 @@ def make_args(**kwargs):
 
 def test_validate_accepts_valid_time():
     BACKEND.validate(make_args(time="2-00:00:00"))
+
+
+def test_manifest_extra_describes_slurm_sentinel(tmp_path):
+    info = JobInfo("nested/sim_0001.inp", 1, "/fluka", None)
+
+    assert BACKEND.manifest_extra(info, tmp_path, make_args(farm_out="/shared/farm")) == {
+        "farm_out": "/shared/farm",
+        "user": getpass.getuser(),
+        "job_name": "sim_0001.inp",
+    }
 
 
 def test_validate_accepts_maximum_time():

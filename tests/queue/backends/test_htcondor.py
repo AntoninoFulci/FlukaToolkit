@@ -37,6 +37,21 @@ def test_validate_accepts_valid_time():
     BACKEND.validate(make_args(time=86400))
 
 
+def test_manifest_extra_uses_effective_condor_patterns(tmp_path):
+    info = JobInfo("sim_0001.inp", 1, "/fluka", None)
+    config = make_args(
+        stdout="logs/custom.out",
+        stderr="logs/custom.err",
+        log="logs/custom.log",
+    )
+
+    assert BACKEND.manifest_extra(info, tmp_path, config) == {
+        "output": "logs/custom.out",
+        "error": "logs/custom.err",
+        "log": "logs/custom.log",
+    }
+
+
 @pytest.mark.parametrize("transfer_files", ["yes", "NO", "If_Needed"])
 def test_validate_accepts_supported_transfer_modes(transfer_files):
     BACKEND.validate(make_args(transfer_files=transfer_files))
