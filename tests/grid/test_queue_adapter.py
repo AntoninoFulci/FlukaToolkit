@@ -122,6 +122,31 @@ def test_manifest_extra_uses_effective_condor_patterns(tmp_path):
     }
 
 
+def test_manifest_extra_delegates_to_selected_backend(tmp_path, monkeypatch):
+    observed = {}
+
+    def metadata(self, job_info, job_dir, submission):
+        observed.update(
+            input_file=job_info.input_file,
+            job_dir=job_dir,
+            stdout=submission.stdout,
+        )
+        return {"delegated": True}
+
+    monkeypatch.setattr(queue_adapter.BACKEND_TYPES["condor"], "manifest_extra", metadata)
+    cfg = _config("condor")
+    cfg.execution.stdout = "logs/custom.out"
+
+    extra = queue_adapter.manifest_extra("condor", cfg, tmp_path, "simulation.inp")
+
+    assert extra == {"delegated": True}
+    assert observed == {
+        "input_file": "simulation.inp",
+        "job_dir": tmp_path,
+        "stdout": "logs/custom.out",
+    }
+
+
 def test_submit_run_slurm_dry_run(tmp_path):
     run_dir = tmp_path / "c1" / "run_0001"
     run_dir.mkdir(parents=True)

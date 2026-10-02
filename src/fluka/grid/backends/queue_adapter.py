@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import getpass
 from pathlib import Path
 
 # FlukaQueueSub (installed via submodule, editable)
@@ -69,24 +68,19 @@ def validate_execution_config(config, *, dry_run: bool = False) -> None:
     _validated_backend_config(config.execution.backend, config, dry_run)
 
 
-def manifest_extra(backend_name: str, config, run_dir, input_file) -> dict:
-    """Build the per-backend `extra` payload stored in the run manifest."""
-    if backend_name == "slurm":
-        return {
-            "farm_out": config.execution.farm_out,
-            "user": getpass.getuser(),
-            "job_name": input_file,
-        }
-    if backend_name == "lsf":
-        return {"job_dir": str(run_dir)}
-    if backend_name == "condor":
-        submission = _build_submission_config(backend_name, config, dry_run=False)
-        return {
-            "output": submission.stdout,
-            "error": submission.stderr,
-            "log": submission.log,
-        }
-    return {}
+def manifest_extra(backend_name: str, config, run_dir, input_file) -> dict[str, object]:
+    """Build backend status metadata stored in the run manifest."""
+    if backend_name not in BACKEND_TYPES:
+        raise ValueError(f"Unknown backend: {backend_name!r}")
+    submission = _build_submission_config(backend_name, config, dry_run=False)
+    info = JobInfo(
+        input_file=str(input_file),
+        iteration=0,
+        fluka_path="",
+        custom_exe=config.fluka.custom_executable,
+        use_dpm=bool(getattr(config.fluka, "use_dpm", False)),
+    )
+    return BACKEND_TYPES[backend_name]().manifest_extra(info, run_dir, submission)
 
 
 def submit_run(

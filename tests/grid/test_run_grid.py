@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from fluka.grid import run as run_grid
+from fluka.grid.config import ExecutionConfig
 from fluka.grid.seeds import scan_used_seeds
 
 
@@ -216,17 +217,12 @@ def _make_cfg(tmp_path, backend="slurm", runs_per_combo=2):
     class _G:
         pass
 
-    class _E:
-        def __init__(self, backend):
-            self.backend = backend
-            self.farm_out = "/farm_out"
-
     cfg = MagicMock()
     cfg.fluka = _F()
     cfg.grid = _G()
     cfg.grid.runs_per_combo = runs_per_combo
     cfg.output_dir = tmp_path / "out"
-    cfg.execution = _E(backend)
+    cfg.execution = ExecutionConfig(max_parallel=4, backend=backend, farm_out="/farm_out")
     cfg.output_dir.mkdir()
     return cfg
 
