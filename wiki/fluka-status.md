@@ -1,6 +1,6 @@
 # fluka-status
 
-`fluka-status <cfg>` reports the per-job state of a grid submission —
+`fluka-status <cfg>` reports the per-job state of a submission —
 PENDING / RUNNING / DONE / FAIL / UNKNOWN — without you having to SSH in
 and run `squeue`/`bjobs`/`condor_q` yourself. It closes the no-polling gap
 called out in [fluka-run](fluka-run): `fluka-run` (and `fluka-grid`)
@@ -11,13 +11,11 @@ It is backed by `fluka.run.status` and `fluka.run.manifest`
 
 ## The manifest
 
-Every job submitted through the grid path (`fluka-grid`, and
-`fluka-run` / `fluka-submit --grid`, which run the grid phase) is
-recorded in a manifest file written next to the run outputs, under
-`general.output`:
+Every successfully submitted job is recorded in a manifest file written
+next to its run outputs, under the actual output directory:
 
 ```
-<general.output>/.fluka_manifest.json
+<output_dir>/.fluka_manifest.json
 ```
 
 Each entry captures the combo, run index/name, run directory, backend,
@@ -25,7 +23,7 @@ parsed job ID, input file, submission timestamp, and a small
 backend-specific `extra` payload used to locate the job's output later
 (see below). `fluka-status` reads this file — nothing else — to know which
 jobs exist and where to look for them; if it's missing or empty,
-`fluka-status` tells you to run `fluka-grid` / `fluka-run` first.
+`fluka-status` reports that no jobs were found.
 
 ## The five states
 
@@ -97,12 +95,13 @@ proceed if any job `FAIL`ed, and otherwise runs the same
 collect-then-analyze step as `fluka-run analyze` — i.e. it is the
 wait-then-analyze counterpart to bare `fluka-run`.
 
-## v1 limitation: manifest recording is grid-path only
+## Submission coverage
 
-Manifest recording (`record_job`, in `src/fluka/grid/run.py`) is wired into
-the **grid submission path** — `fluka-grid`, and `fluka-run` /
-`fluka-submit --grid` (which run the grid phase before submitting). A plain
-`fluka-submit sim.yaml` invocation, without `--grid`, does **not** currently
-write manifest entries, so `fluka-status` has nothing to report for jobs
-submitted that way. Wiring the standalone `fluka-submit` path into the
-manifest is a follow-up.
+Manifest recording covers grid submissions and every standalone submission mode:
+`fluka-submit sim.yaml`, legacy YAML, direct backend flags, folder mode, and benchmark
+mode. Each successful scheduler submission is recorded immediately, so successful
+jobs remain visible even when another job in the same batch fails.
+
+Dry runs and failed scheduler submissions do not create manifest entries. If a
+scheduler accepts a job but its manifest entry cannot be written, submission exits
+non-zero and reports the recording failure without submitting that job again.
