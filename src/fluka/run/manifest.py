@@ -28,7 +28,17 @@ def load_manifest(manifest_path: str | Path) -> list[Job]:
     if not p.exists():
         return []
     data = json.loads(p.read_text() or "{}")
-    return [Job(**j) for j in data.get("jobs", [])]
+    if not isinstance(data, dict) or not isinstance(data.get("jobs", []), list):
+        raise ValueError(f"Invalid manifest format in {p}: expected a jobs list")
+    jobs = []
+    for entry in data.get("jobs", []):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid manifest format in {p}: expected a job object")
+        try:
+            jobs.append(Job(**entry))
+        except TypeError as error:
+            raise ValueError(f"Invalid manifest format in {p}: {error}") from error
+    return jobs
 
 
 def record_job(manifest_path: str | Path, job: Job) -> None:

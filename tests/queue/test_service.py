@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -161,6 +162,26 @@ def test_malformed_manifest_becomes_batch_failure_after_scheduler_success(tmp_pa
     assert backend.attempted == [1]
     assert exc.value.summary.results == ((1, "Submitted batch job 4201"),)
     assert [failure.iteration for failure in exc.value.failures] == [1]
+
+
+@pytest.mark.parametrize("stored", [[], {"jobs": None}, {"jobs": [{}]}])
+def test_malformed_manifest_structure_keeps_successes_and_continues(tmp_path, stored):
+    output = tmp_path / "malformed-structure"
+    output.mkdir()
+    manifest_path_for(output).write_text(json.dumps(stored))
+    config = SubmissionConfig(backend="slurm", input="sim.inp", njobs=2)
+    backend = RecordingBackend()
+
+    with pytest.raises(SubmissionBatchError) as exc:
+        submit_prepared(config, _prepared(output, (1, 2)), backend)
+
+    assert backend.attempted == [1, 2]
+    assert exc.value.summary.results == (
+        (1, "Submitted batch job 4201"),
+        (2, "Submitted batch job 4202"),
+    )
+    assert [failure.iteration for failure in exc.value.failures] == [1, 2]
+    assert all("manifest recording failed" in str(f.error) for f in exc.value.failures)
 
 
 def test_unexpected_manifest_metadata_error_is_not_swallowed(tmp_path):

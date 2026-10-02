@@ -52,6 +52,15 @@ def test_load_missing_returns_empty(tmp_path):
     assert load_manifest(manifest_path_for(tmp_path)) == []
 
 
+@pytest.mark.parametrize("stored", [[], {"jobs": None}, {"jobs": [{}]}])
+def test_load_rejects_malformed_structure(tmp_path, stored):
+    mp = manifest_path_for(tmp_path)
+    mp.write_text(json.dumps(stored))
+
+    with pytest.raises(ValueError, match="Invalid manifest format"):
+        load_manifest(mp)
+
+
 def test_manifest_is_valid_json(tmp_path):
     mp = manifest_path_for(tmp_path)
     record_job(mp, _job())
