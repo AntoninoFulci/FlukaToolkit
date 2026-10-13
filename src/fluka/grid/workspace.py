@@ -7,7 +7,7 @@ from pathlib import Path
 
 def create_run_workspace(output_dir: Path, combo: str, run_idx: int) -> Path:
     run_dir = output_dir / combo / f"run_{run_idx:04d}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True)
     return run_dir
 
 

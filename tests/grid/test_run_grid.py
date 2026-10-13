@@ -297,3 +297,22 @@ def test_submit_combo_repairs_duplicate_without_abort(tmp_path):
         run_grid._submit_combo({"beame": 0.1}, cfg, Path("/fake/bin"), args)
 
     assert find_duplicate_seeds(out) == {}  # duplicate was regenerated away
+
+
+def test_run_config_refuses_existing_workspace_before_any_submission(tmp_path, monkeypatch):
+    config = run_grid.load_config(run_grid.resolve(make_project(tmp_path), "grid"))
+    existing = config.output_dir / "beame0.1_matGALLIUM" / "run_0002"
+    existing.mkdir(parents=True)
+    original = existing / "simulation_0002.inp"
+    original.write_text("keep original input\n")
+    monkeypatch.setattr(run_grid, "_print_summary", lambda *args: None)
+    monkeypatch.setattr(run_grid, "_set_ts_slots", lambda *args: None)
+    submitted = []
+    monkeypatch.setattr(run_grid.queue_adapter, "submit_run", lambda **kw: submitted.append(kw))
+
+    with pytest.raises(FileExistsError, match="run_0002"):
+        run_grid.run_config(config)
+
+    assert submitted == []
+    assert original.read_text() == "keep original input\n"
+    assert not (config.output_dir / "beame0.05_matGALLIUM").exists()

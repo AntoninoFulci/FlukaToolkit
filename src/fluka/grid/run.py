@@ -206,6 +206,15 @@ def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
             shutil.rmtree(config.output_dir)
             print(f"Deleted {config.output_dir}")
 
+    combinations = generate_combinations(config.grid.parameters)
+    planned = set()
+    for params in combinations:
+        for index in range(1, config.grid.runs_per_combo + 1):
+            run_dir = config.output_dir / combo_name(params) / f"run_{index:04d}"
+            if run_dir.exists() or run_dir in planned:
+                raise FileExistsError(f"Run workspace already exists or is repeated: {run_dir}")
+            planned.add(run_dir)
+
     config.output_dir.mkdir(parents=True, exist_ok=True)
 
     rfluka_bin = _resolve_rfluka(config)
@@ -215,7 +224,7 @@ def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
         _set_ts_slots(config.execution.max_parallel)
 
     failures: list[GridSubmissionFailure] = []
-    for params in generate_combinations(config.grid.parameters):
+    for params in combinations:
         failures.extend(_submit_combo(params, config, rfluka_bin, args))
 
     if failures:
