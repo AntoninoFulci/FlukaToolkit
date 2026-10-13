@@ -76,6 +76,16 @@ class JobInfo:
     custom_exe: str | None
     use_dpm: bool = False
 
+    def command_args(self, input_file: str) -> list[str]:
+        """Build FLUKA argv; each backend owns its input-path resolution."""
+        command = [str(_Path(self.fluka_path) / "rfluka"), "-M", "1"]
+        if self.use_dpm:
+            command.append("-d")
+        elif self.custom_exe is not None:
+            command.extend(["-e", self.custom_exe])
+        command.append(input_file)
+        return command
+
 
 class QueueBackend(ABC):
     supported_resource_keys: ClassVar[frozenset[str]] = frozenset()

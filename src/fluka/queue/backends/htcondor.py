@@ -141,12 +141,7 @@ class HTCondorBackend(QueueBackend):
         validate_safe_text("htcondor", "log", args.log)
 
     def generate_script(self, job_info: JobInfo, job_dir: str, args: "SubmissionConfig") -> str:
-        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
-        if job_info.use_dpm:
-            fluka_parts.append("-d")
-        elif job_info.custom_exe is not None:
-            fluka_parts.extend(["-e", job_info.custom_exe])
-        fluka_parts.append(job_info.input_file)
+        fluka_parts = job_info.command_args(job_info.input_file)
 
         content = _SCRIPT_TEMPLATE.substitute(
             fluka_command=shlex.join(fluka_parts),

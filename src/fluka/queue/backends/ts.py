@@ -24,13 +24,10 @@ class TSBackend(QueueBackend):
         return None
 
     def submit(self, script_path: str | None, job_info: JobInfo, args: "SubmissionConfig") -> str:
-        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
-        if job_info.use_dpm:
-            fluka_parts.append("-d")
-        elif job_info.custom_exe is not None:
-            fluka_parts.extend(["-e", job_info.custom_exe])
         input_path = Path(job_info.input_file)
-        fluka_parts.append(input_path.name if input_path.is_absolute() else job_info.input_file)
+        fluka_parts = job_info.command_args(
+            input_path.name if input_path.is_absolute() else job_info.input_file
+        )
         fluka_cmd = shlex.join(fluka_parts)
         if input_path.is_absolute():
             fluka_cmd = f"cd {shlex.quote(str(input_path.parent))} && {fluka_cmd}"

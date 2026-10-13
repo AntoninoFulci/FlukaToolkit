@@ -132,16 +132,11 @@ class SlurmBackend(QueueBackend):
             )
 
     def generate_script(self, job_info: JobInfo, job_dir: str, args: "SubmissionConfig") -> str:
-        fluka_parts = [str(Path(job_info.fluka_path) / "rfluka"), "-M", "1"]
-        if job_info.use_dpm:
-            fluka_parts.append("-d")
-        elif job_info.custom_exe is not None:
-            fluka_parts.extend(["-e", job_info.custom_exe])
 
         input_path = Path(job_info.input_file)
         if not input_path.is_absolute():
             input_path = Path(job_dir) / input_path
-        fluka_parts.append(str(input_path))
+        fluka_parts = job_info.command_args(str(input_path))
 
         content = _SCRIPT_TEMPLATE.substitute(
             fluka_command=shlex.join(fluka_parts),
