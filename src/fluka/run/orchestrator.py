@@ -79,22 +79,15 @@ def main() -> None:
             description="Collect results and run analysis for a FLUKA simulation",
         )
         ap.add_argument("sim", type=Path)
-        args = ap.parse_args(argv[1:])
-        try:
-            analyze_phase(args.sim)
-        except SubmissionBatchError as error:
-            log_submission_batch(error)
-            raise SystemExit(1) from error
-        except (OSError, ValueError, RuntimeError) as error:
-            print(error, file=sys.stderr)
-            raise SystemExit(1) from error
-        return
-
-    ap = argparse.ArgumentParser(description="Run a FLUKA simulation from one sim.yaml")
-    ap.add_argument("sim", type=Path, help="sim.yaml (compile + grid/submit)")
+        argv = argv[1:]
+        action = analyze_phase
+    else:
+        ap = argparse.ArgumentParser(description="Run a FLUKA simulation from one sim.yaml")
+        ap.add_argument("sim", type=Path, help="sim.yaml (compile + grid/submit)")
+        action = launch
     args = ap.parse_args(argv)
     try:
-        launch(args.sim)
+        action(args.sim)
     except SubmissionBatchError as error:
         log_submission_batch(error)
         raise SystemExit(1) from error
