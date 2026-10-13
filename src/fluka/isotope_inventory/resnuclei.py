@@ -51,6 +51,7 @@ class Detector:
     mhigh: int = 0
     zhigh: int = 0
     nmzmin: int = 0
+    tdecay: float = 0.0
 
 
 class Resnuclei:
@@ -158,9 +159,10 @@ class Resnuclei:
                     data = fortran_read(self._file)
                     if data is None:
                         raise OSError("Unexpected EOF reading decay time")
-                    self.tdecay = struct.unpack("=f", data)[0]
-                else:
-                    self.tdecay = 0.0
+                    det.tdecay = struct.unpack("=f", data)[0]
+                # The analysis API reads detector zero; keep its legacy time alias.
+                if len(self.detector) == 1:
+                    self.tdecay = det.tdecay
 
                 size = det.zhigh * det.mhigh * 4
                 if size != fortran_skip(self._file):

@@ -55,3 +55,24 @@ def test_missing_evolution_decay_time_raises(tmp_path):
 
     with pytest.raises(OSError, match="decay time"):
         Resnuclei(str(path))
+
+
+def test_first_detector_activity_uses_its_own_cooling_time(tmp_path):
+    from fluka.isotope_inventory.reader import read_resnuclei_file
+
+    base = struct.pack("=80s32sfi", b"title", b"time", 1.0, -1)
+    blocks = [base, struct.pack("=i", 0)]
+    for index, (cooling_time, activity) in enumerate([(60.0, 100.0), (3600.0, 10.0)], 1):
+        blocks.extend(
+            [
+                struct.pack("=i10siif3i", index, b"detector", 0, 0, 1.0, 1, 1, 0),
+                struct.pack("=f", cooling_time),
+                struct.pack("=f", activity),
+            ]
+        )
+    path = tmp_path / "evolution.rnc"
+    path.write_bytes(b"".join(make_block(block) for block in blocks))
+
+    row = read_resnuclei_file(path, [(1, 3)], {})
+    assert row["H-3 (Bq)"] == 100.0
+    assert row["_tdecay_s"] == 60.0
