@@ -20,7 +20,12 @@ def patch_inp(
 ) -> None:
     lines = template.read_text().splitlines(keepends=True)
     result = []
+    free_format = False
     for line in lines:
+        if re.match(r"^FREE(?:\s|$)", line):
+            free_format = True
+        elif re.match(r"^FIXED(?:\s|$)", line):
+            free_format = False
         patched = line
         for name, value in params.items():
             patched = re.sub(
@@ -32,7 +37,7 @@ def patch_inp(
             patched = f"RANDOMIZ          1.{seed:>10d}\n"
         if primaries is not None and re.match(r"^START\s", patched):
             value = f"{primaries}."
-            if patched[:10].strip() == "START":
+            if not free_format and patched[:10].strip() == "START":
                 if len(value) > 10:
                     raise ValueError("START primaries must fit in a 10-character FLUKA field")
                 body = patched.rstrip("\r\n")

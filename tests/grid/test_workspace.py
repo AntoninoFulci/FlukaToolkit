@@ -109,3 +109,16 @@ def test_patch_primaries_preserves_free_format_fields(tmp_path):
     output = tmp_path / "output.inp"
     patch_inp(template, output, {}, seed=1, primaries=100000000)
     assert output.read_text() == "START 100000000. 2. 3.\n"
+
+
+def test_patch_primaries_honors_free_and_fixed_mode_changes(tmp_path):
+    template = tmp_path / "template.inp"
+    template.write_text(
+        f"FREE\nSTART          10000. 2. 3.\nFIXED\n{'START':<10}{'10000.':>10}{'2.':>10}\n"
+    )
+    output = tmp_path / "output.inp"
+    patch_inp(template, output, {}, seed=1, primaries=100)
+    lines = output.read_text().splitlines()
+    assert lines[1].split() == ["START", "100.", "2.", "3."]
+    assert lines[3][10:20].strip() == "100."
+    assert lines[3][20:30].strip() == "2."
