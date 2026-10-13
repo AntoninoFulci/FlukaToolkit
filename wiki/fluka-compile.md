@@ -79,6 +79,11 @@ call).
 Energy-deposition events (subset of FLUKA `mgdraw` information, created on
 the first `depfill` call).
 
+`depfill` takes the same 20 arguments in both formats. RNTuple retains its
+`UniqueID` field for schema compatibility and writes `0`; it is not a call argument.
+Custom RNTuple routines using the former 21-argument interface must remove the
+last `UniqueID` argument and rebuild.
+
 | Branch | Type | Meaning |
 |--------|------|---------|
 | `NCase`, `RegionID`, `ICode`, `ParticleID` | `Int_t` | Event index, region, interaction/deposition code, FLUKA particle code. |

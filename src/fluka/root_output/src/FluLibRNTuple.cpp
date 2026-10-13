@@ -329,8 +329,7 @@ extern "C" {
                 Double_t &Cx, Double_t &Cy, Double_t &Cz,
                 Double_t &Weight1, Double_t &Weight2,
                 Int_t &MotherID, Int_t &ProcessID,
-                Double_t &MotherETot, Double_t &MotherVx, Double_t &MotherVy, Double_t &MotherVz,
-                Double_t &UniqueID
+                Double_t &MotherETot, Double_t &MotherVx, Double_t &MotherVy, Double_t &MotherVz
                 ){
 
     // Set values in DepEvents RNTuple fields
@@ -354,7 +353,8 @@ extern "C" {
     *ptrMotherVx_dep = MotherVx;
     *ptrMotherVy_dep = MotherVy;
     *ptrMotherVz_dep = MotherVz;
-    *ptrUniqueID_dep = UniqueID;
+    // Keep the field for schema compatibility; depfill shares the TTree ABI.
+    *ptrUniqueID_dep = 0.0;
 
     // Fill the DepEvents RNTuple
     if (DepEventsWriter) {
