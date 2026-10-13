@@ -197,3 +197,19 @@ def test_find_duplicate_seeds_empty_when_all_unique(tmp_path):
         d.mkdir(parents=True)
         (d / f"{name}.inp").write_text(f"RANDOMIZ          1.  {seed}\n")
     assert find_duplicate_seeds(Path(out)) == {}
+
+
+@pytest.mark.parametrize("prefix", ["* RANDOMIZ 1.0 999\n", "TITLE RANDOMIZ 1.0 999\n"])
+def test_parse_randomiz_ignores_non_cards(tmp_path, prefix):
+    inp = tmp_path / "sim.inp"
+    inp.write_text(prefix + "RANDOMIZ          1.       123\n")
+    assert parse_randomiz(inp) == 123
+
+
+def test_generate_input_preserves_randomiz_comment(tmp_path):
+    comment = "* RANDOMIZ 1.0 999\n"
+    (tmp_path / "sim.inp").write_text(comment + "RANDOMIZ          1.       123\n")
+    output = generate_input("sim", 1, str(tmp_path), seed=456)
+    lines = (tmp_path / output).read_text().splitlines()
+    assert lines[0] == comment.rstrip()
+    assert float(lines[1][20:30]) == 456

@@ -20,7 +20,7 @@ def parse_randomiz(inp_path: Path) -> int | None:
     except OSError:
         return None
     for line in lines:
-        if "RANDOMIZ" not in line:
+        if not re.match(r"^RANDOMIZ\s", line):
             continue
         rest = line.split("RANDOMIZ", 1)[1]
         numbers = re.findall(r"[-+]?\d*\.?\d+", rest)
@@ -87,7 +87,7 @@ def generate_input(
     with open(src, "r+") as f:
         data = f.readlines()
         for i, line in enumerate(data):
-            if "RANDOMIZ" in line:
+            if re.match(r"^RANDOMIZ\s", line):
                 data[i] = new_randomiz
                 break
         else:
