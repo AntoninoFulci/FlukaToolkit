@@ -55,7 +55,8 @@ def test_collect_sim_scans_results_relative_to_sim_config(tmp_path, monkeypatch)
     sim.write_text("general:\n  output: results/\n")
     seen = {}
 
-    def collect(cwd=None):
+    def collect(cwd=None, *, preserve_jobs=False):
+        assert preserve_jobs
         seen["cwd"] = cwd
         return 0
 

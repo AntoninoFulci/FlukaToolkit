@@ -44,10 +44,11 @@ class MovePlan:
 
 def scan_all(cwd: Path) -> MovePlan:
     plan = MovePlan()
-    for parent_dir in sorted(p for p in cwd.iterdir() if p.is_dir()):
+    parents = [cwd, *sorted(p for p in cwd.iterdir() if p.is_dir())]
+    for parent_dir in parents:
         root_files_dir = parent_dir / "root_files"
         job_dirs = sorted(
-            p for p in parent_dir.iterdir() if p.is_dir() and p.name.startswith("job_")
+            p for p in parent_dir.iterdir() if p.is_dir() and p.name.startswith(("job_", "run_"))
         )
         parent_moves: list[FileMove] = []
         for job_dir in job_dirs:
@@ -158,7 +159,7 @@ def display_plan(plan: MovePlan, console: Console | None = None) -> None:
     )
 
 
-def execute_plan(plan: MovePlan) -> int:
+def execute_plan(plan: MovePlan, *, preserve_jobs: bool = False) -> int:
     parents: dict[Path, list[FileMove]] = {}
     for m in plan.moves:
         parents.setdefault(m.parent_dir, []).append(m)
@@ -200,6 +201,16 @@ def execute_plan(plan: MovePlan) -> int:
             print(f"{parent_dir.name}: moved 0 files, deleted 0 job dirs")
             continue
 
+        if preserve_jobs:
+            for move in moves:
+                try:
+                    move.source.unlink()
+                except OSError as error:
+                    print(f"ERROR: {move.source}: {error}", file=sys.stderr)
+                    exit_code = 1
+            print(f"{parent_dir.name}: collected {len(created_destinations)} files; kept job dirs")
+            continue
+
         job_dirs_all = {m.job_dir for m in moves}
         deleted_job_dirs = 0
         for job_dir in job_dirs_all:
@@ -217,12 +228,12 @@ def execute_plan(plan: MovePlan) -> int:
     return exit_code
 
 
-def main(cwd: Path | None = None) -> int:
+def main(cwd: Path | None = None, *, preserve_jobs: bool = False) -> int:
     cwd = Path.cwd() if cwd is None else Path(cwd)
     plan = scan_all(cwd)
 
     if not plan.moves and not plan.empty_jobs and not plan.collisions:
-        print("ERROR: no job_* directories found under any subdirectory", file=sys.stderr)
+        print("ERROR: no job_* or run_* directories found", file=sys.stderr)
         return 1
 
     display_plan(plan)
@@ -235,7 +246,7 @@ def main(cwd: Path | None = None) -> int:
         print("Aborted.")
         return 0
 
-    return execute_plan(plan)
+    return execute_plan(plan, preserve_jobs=preserve_jobs)
 
 
 if __name__ == "__main__":

@@ -387,3 +387,28 @@ def test_main_processes_multiple_parents(tmp_path):
     assert result.returncode == 0
     assert (tmp_path / "SimLead" / "root_files" / "lead.root").exists()
     assert (tmp_path / "SimMercury" / "root_files" / "mercury.root").exists()
+
+
+def test_scan_accepts_actual_output_root(tmp_path):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}})
+    plan = scan_all(tmp_path / "output")
+    assert len(plan.moves) == 1
+    assert plan.moves[0].dest == tmp_path / "output" / "root_files" / "a.root"
+
+
+def test_scan_accepts_grid_run_directories(tmp_path):
+    make_tree(tmp_path, {"combo": {"run_0001": ["a.root"]}})
+    plan = scan_all(tmp_path)
+    assert len(plan.moves) == 1
+    assert plan.moves[0].job_dir == tmp_path / "combo" / "run_0001"
+
+
+def test_collection_preserves_analysis_inputs_when_requested(tmp_path):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root", "sim.21", ".fluka_status"]}})
+    job_dir = tmp_path / "output" / "job_0001"
+    plan = scan_all(tmp_path)
+    assert execute_plan(plan, preserve_jobs=True) == 0
+    assert (job_dir / "sim.21").read_bytes() == b"x" * 100
+    assert (job_dir / ".fluka_status").exists()
+    assert not (job_dir / "a.root").exists()
+    assert (job_dir.parent / "root_files" / "a.root").read_bytes() == b"x" * 100

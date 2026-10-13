@@ -132,7 +132,12 @@ different jobs, or files already present under `root_files/`, are reported as
 collisions and reject collection for the affected parent run. Existing destinations
 are never overwritten.
 
-Source `job_*` directories are removed only after every file for that parent has been
+`fluka-run analyze` recognizes both standalone `job_*` and grid `run_*` layouts.
+It collects ROOT files while preserving run directories, RESNUCLEi data, inputs,
+and status sentinels needed by analysis and monitoring.
+
+The legacy `python -m fluka.queue.collect_results` command removes source `job_*`
+or `run_*` directories only after every ROOT file for that parent has been
 collected successfully. Planning or execution failure preserves all source job
 directories; destinations created during a failed execution are rolled back when
 they can be identified safely. Jobs with no `.root` file are flagged.

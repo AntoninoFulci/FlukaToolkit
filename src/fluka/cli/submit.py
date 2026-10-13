@@ -31,7 +31,7 @@ def collect_sim(path) -> None:
     from fluka.queue import collect_results
 
     output_dir = Path(resolve(path, "submit")["output"])
-    if collect_results.main(output_dir) != 0:
+    if collect_results.main(output_dir, preserve_jobs=True) != 0:
         raise CollectionError(f"collection failed for {output_dir}")
 
 
