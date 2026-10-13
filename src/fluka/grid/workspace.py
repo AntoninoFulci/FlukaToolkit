@@ -31,7 +31,14 @@ def patch_inp(
         if re.match(r"^RANDOMIZ\s", patched):
             patched = f"RANDOMIZ          1.{seed:>10d}\n"
         if primaries is not None and re.match(r"^START\s", patched):
-            patched = re.sub(r"^(START\s+)\S+", rf"\g<1>{primaries}.", patched)
+            value = f"{primaries}."
+            if patched[:10].strip() == "START":
+                if len(value) > 10:
+                    raise ValueError("START primaries must fit in a 10-character FLUKA field")
+                body = patched.rstrip("\r\n")
+                patched = f"{'START':<10}{value:>10}{body[20:]}{patched[len(body) :]}"
+            else:
+                patched = re.sub(r"^(START\s+)\S+", rf"\g<1>{value}", patched)
         result.append(patched)
     output.write_text("".join(result))
 

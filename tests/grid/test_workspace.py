@@ -1,3 +1,5 @@
+import pytest
+
 from fluka.grid.workspace import create_run_workspace, generate_seed, patch_inp, reseed_inp
 from fluka.queue.core.fluka import parse_randomiz
 
@@ -87,3 +89,23 @@ def test_generate_seed_range():
     for _ in range(100):
         s = generate_seed()
         assert 1 <= s <= int(9e7)
+
+
+@pytest.mark.parametrize("primaries", [10, 100000000])
+def test_patch_primaries_preserves_fixed_width_fields(tmp_path, primaries):
+    template = tmp_path / "template.inp"
+    tail = f"{2:>10}{3:>10}"
+    template.write_text(f"{'START':<10}{'10000.':>10}{tail}\n")
+    output = tmp_path / "output.inp"
+    patch_inp(template, output, {}, seed=1, primaries=primaries)
+    line = output.read_text().splitlines()[0]
+    assert float(line[10:20]) == primaries
+    assert line[20:] == tail
+
+
+def test_patch_primaries_preserves_free_format_fields(tmp_path):
+    template = tmp_path / "template.inp"
+    template.write_text("START 10000. 2. 3.\n")
+    output = tmp_path / "output.inp"
+    patch_inp(template, output, {}, seed=1, primaries=100000000)
+    assert output.read_text() == "START 100000000. 2. 3.\n"
