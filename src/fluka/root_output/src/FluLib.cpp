@@ -167,6 +167,7 @@ extern "C" {
       Source->Branch("Cx",          &Cx_src);
       Source->Branch("Cy",          &Cy_src);
       Source->Branch("Cz",          &Cz_src);
+      Source->Branch("Weight",      &Weight_src);
 
       source_flag = false;
     }
