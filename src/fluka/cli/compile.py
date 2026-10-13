@@ -75,11 +75,10 @@ def compile_exe(section: dict, *, force: bool = False) -> Path:
     try:
         for item in ("Makefile", "src"):
             s = _ROOT_DIR / item
-            (
+            if s.is_dir():
                 shutil.copytree(s, build_dir / item)
-                if s.is_dir()
-                else shutil.copy(s, build_dir / item)
-            )
+            else:
+                shutil.copy(s, build_dir / item)
         for f in routines:
             shutil.copy(f, build_dir / Path(f).name)
         subprocess.run(build_command(section, build_dir, routines), check=True)
