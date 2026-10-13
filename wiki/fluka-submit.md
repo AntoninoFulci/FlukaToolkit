@@ -74,8 +74,8 @@ general:
 
 submit:                      # batch resources — the single source used by submit AND grid
   njobs: 2                   # independent seeded jobs of general.input
-  mem: "1500"
-  time: "1-00:00:00"
+  # mem: "1500"
+  # time: "1-00:00:00"
 ```
 
 Field reference:
@@ -89,7 +89,7 @@ Field reference:
 | `general` | `custom_executable` | Optional path to a custom FLUKA executable, passed as `-e` to `rfluka`. Mutually exclusive with `use_dpm`. |
 | `general` | `use_dpm` | Optional; launches with `rfluka -d`. |
 | `submit` | `njobs` | Required. Number of independent jobs (one random seed each); must be ≥ 1. |
-| `submit` | `mem`, `time`, `queue`, `ntasks`, `nodes`, `gres`, `ncpu`, `disk`, `condor_max_runtime`, `farm_out` | Backend-specific fields (see the table above); accepted whether or not the backend uses them. |
+| `submit` | `mem`, `time`, `queue`, `ntasks`, `nodes`, `gres`, `ncpu`, `disk`, `condor_max_runtime`, `farm_out` | Backend-specific fields (see the table above); only keys supported by the selected backend are accepted; omit scheduler resources for `ts`. |
 
 Your FLUKA input file must contain a `RANDOMIZ` card — the launcher
 rewrites its seed per job. A `START` card is required only if you override

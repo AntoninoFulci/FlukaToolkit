@@ -58,9 +58,7 @@ whatever location is guaranteed accessible for it:
 
 - **`ts`** — `<run_dir>/.fluka_status` (local filesystem, same host).
 - **`lsf`** — `<run_dir>/.fluka_status`.
-- **`condor`** — the job's configured `output` file pattern
-  (`job_$(Cluster)_$(Process).out` by default), resolved relative to the
-  run dir.
+- **`condor`** — `<run_dir>/.fluka_status`, transferred back with the job outputs.
 - **`slurm`** — **not** the run directory (compute nodes' local disk isn't
   guaranteed reachable from where you run `fluka-status`). Instead it's
   written under the cluster's shared `farm_out` directory:

@@ -21,7 +21,7 @@ grid:
   runs_per_combo: 2         # -> 2 runs total
 
 analysis:
-  run: c1/run_0001          # adjust to the real combo dir name after the grid runs
+  run: irrtime86400_current6240000000000000.0_matCOPPER/run_0001          # adjust to the real combo dir name after the grid runs
   units: [21, 22]           # RESNUCLE detectors in example.inp
   volume: 1000
   isotopes:

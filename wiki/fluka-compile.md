@@ -140,7 +140,12 @@ and names the output binary via `NAME` (default `rootfluka`). The compiled
 Fortran objects default to `OBJS = usrini.o usrout.o mgdraw.o`.
 
 ```bash
-cd src/fluka/root_output
+# Stage packaged assets outside the source tree (run from the repository root).
+compile_dir=$(mktemp -d)
+cp src/fluka/root_output/Makefile "$compile_dir/"
+cp -R src/fluka/root_output/src "$compile_dir/"
+cp src/fluka/root_output/routines/*.f "$compile_dir/"
+cd "$compile_dir"
 
 # Standard TTree output (FluLib.cpp)
 make
@@ -152,7 +157,7 @@ make USE_RNTUPLE=1
 make NAME=myexecutable OBJS="mgdraw.o usrini.o usrout.o"
 ```
 
-The binary is written to `src/fluka/root_output/RootFlukaExecutables/<NAME>`, and
+The binary is written to `$compile_dir/RootFlukaExecutables/<NAME>`, and
 intermediate `.o`/`.mod` files are cleaned up after a successful build.
 Other targets:
 

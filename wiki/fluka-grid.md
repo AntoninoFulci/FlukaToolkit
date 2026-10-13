@@ -41,8 +41,8 @@ general:
 
 submit:                      # batch resources, reused by grid — see fluka-submit
   max_parallel: 10           # ts slot count (local concurrency)
-  mem: "1500"
-  time: "1-00:00:00"
+  # mem: "1500"
+  # time: "1-00:00:00"
 
 grid:
   parameters:                # each key MUST match a `#define <key>` in example.inp
@@ -140,3 +140,8 @@ fluka-grid sim.yaml
 To generate the grid *and* submit it in one step, use
 [`fluka-submit --grid`](fluka-submit) or bare `fluka-run`
 (see [fluka-run](fluka-run)).
+
+Existing run directories are never reused. A launch checks all planned workspaces
+before submitting any job and fails if a directory already exists or two parameter
+combinations produce the same path. Choose a fresh output directory for another
+launch; the module's explicit `--reset` option deletes old results after confirmation.

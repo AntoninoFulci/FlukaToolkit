@@ -43,8 +43,8 @@ general:
 submit:                      # batch resources — used by submit AND grid
   njobs: 2
   max_parallel: 10
-  mem: "1500"
-  time: "1-00:00:00"
+  # mem: "1500"
+  # time: "1-00:00:00"
 
 grid:                        # fluka-grid reads this (+ submit, for resources)
   parameters:

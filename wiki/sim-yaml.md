@@ -115,16 +115,16 @@ general:
 submit:                     # batch resources — used by submit AND grid
   njobs: 2
   max_parallel: 10
-  mem: "1500"
-  time: "1-00:00:00"
-  ntasks: 1
-  nodes: 1
-  gres: "disk:1G"
-  ncpu: 1
-  disk: 100000
-  condor_max_runtime: 86400
-  queue: null
-  farm_out: /farm_out
+  # mem: "1500"
+  # time: "1-00:00:00"
+  # ntasks: 1
+  # nodes: 1
+  # gres: "disk:1G"
+  # ncpu: 1
+  # disk: 100000
+  # condor_max_runtime: 86400
+  # queue: null
+  # farm_out: /farm_out
 
 grid:
   parameters:               # keys MUST match #define lines in example.inp
