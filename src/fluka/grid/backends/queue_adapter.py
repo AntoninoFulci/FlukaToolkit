@@ -95,23 +95,18 @@ def submit_run(
     """Submit one run via a FlukaQueueSub backend. Returns the job-id string."""
     backend, submission = _validated_backend_config(backend_name, config, dry_run)
 
-    if backend_name == "ts":
-        # TSBackend emits a command-local `cd` for absolute input paths.
-        job_info = JobInfo(
-            input_file=str((Path(run_dir) / inp_filename).resolve()),
-            iteration=iteration,
-            fluka_path=fluka_bin,
-            custom_exe=config.fluka.custom_executable,
-            use_dpm=config.fluka.use_dpm,
-        )
-        return backend.submit(None, job_info, submission)
-
+    # TSBackend emits a command-local `cd` for absolute input paths.
+    input_file = (
+        str((Path(run_dir) / inp_filename).resolve()) if backend_name == "ts" else inp_filename
+    )
     job_info = JobInfo(
-        input_file=inp_filename,
+        input_file=input_file,
         iteration=iteration,
         fluka_path=fluka_bin,
         custom_exe=config.fluka.custom_executable,
         use_dpm=config.fluka.use_dpm,
     )
+    if backend_name == "ts":
+        return backend.submit(None, job_info, submission)
     script_path = backend.generate_script(job_info, str(Path(run_dir).resolve()), submission)
     return backend.submit(script_path, job_info, submission)
