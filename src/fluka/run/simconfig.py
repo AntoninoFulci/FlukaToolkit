@@ -37,25 +37,20 @@ def resolve(path, tool: str) -> dict:
     p = Path(path)
     data = load_sim(p)
     config_dir = p.parent if p.is_absolute() else Path.cwd() / p.parent
-    merged: dict = {}
-    # general provides defaults (but skip "output" for analysis tool since
-    # general.output is a run directory path, while analysis.output is an xlsx filename)
-    for k, v in data["general"].items():
-        if k == "output" and tool == "analysis":
-            continue
-        merged[k] = v
+    merged = dict(data["general"])
+    # analysis.output is an Excel filename, not the shared run directory.
+    if tool == "analysis":
+        merged.pop("output", None)
     # grid reuses submit's batch-resource defaults (max_parallel, mem, farm_out, ...)
     if tool == "grid":
         submit_section = data.get("submit") or {}
         if isinstance(submit_section, dict):
-            for k, v in submit_section.items():
-                merged[k] = v
+            merged.update(submit_section)
     # tool section overrides / adds
     section = data.get(tool) or {}
     if not isinstance(section, dict):
         raise ValueError(f"{p}: section '{tool}' must be a mapping")
-    for k, v in section.items():
-        merged[k] = v
+    merged.update(section)
     # resolve path-valued keys relative to the config dir
     for k in _PATH_KEYS:
         # skip "output" for analysis tool: it's just a filename (xlsx), not a path
