@@ -143,6 +143,7 @@ def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailu
                 print(f"[seed]   {f.parent.parent.name}/{f.parent.name}: reseeded {seed} -> {new}")
 
     # Phase 3: submit every run via FlukaQueueSub (submit-only; no monitoring here)
+    submitted = 0
     for i, run_name, run_dir, inp_path in prepared:
         try:
             job_id = queue_adapter.submit_run(
@@ -157,24 +158,30 @@ def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailu
         except (OSError, RuntimeError) as error:
             failures.append(GridSubmissionFailure(name, i, run_name, error))
             continue
+        submitted += 1
         print(f"[{config.execution.backend}] {name}/{run_name}: {job_id}")
         if not args.dry_run:
-            record_job(
-                manifest_path_for(config.output_dir),
-                Job(
-                    combo=name,
-                    run_idx=i,
-                    run_name=run_name,
-                    run_dir=str(run_dir),
-                    backend=config.execution.backend,
-                    job_id=parse_job_id(config.execution.backend, job_id),
-                    input_file=inp_path.name,
-                    submitted_at=datetime.now(timezone.utc).isoformat(),
-                    extra=manifest_extra(config.execution.backend, config, run_dir, inp_path.name),
-                ),
-            )
+            try:
+                record_job(
+                    manifest_path_for(config.output_dir),
+                    Job(
+                        combo=name,
+                        run_idx=i,
+                        run_name=run_name,
+                        run_dir=str(run_dir),
+                        backend=config.execution.backend,
+                        job_id=parse_job_id(config.execution.backend, job_id),
+                        input_file=inp_path.name,
+                        submitted_at=datetime.now(timezone.utc).isoformat(),
+                        extra=manifest_extra(
+                            config.execution.backend, config, run_dir, inp_path.name
+                        ),
+                    ),
+                )
+            except (OSError, ValueError) as error:
+                failure = RuntimeError(f"submitted but manifest recording failed: {error}")
+                failures.append(GridSubmissionFailure(name, i, run_name, failure))
 
-    submitted = n_runs - len(failures)
     print(
         f"Submitted {name}: {submitted}/{n_runs} runs via {config.execution.backend}. "
         f"Monitoring, post-processing and analysis are handled by FlukaQueueSub / "

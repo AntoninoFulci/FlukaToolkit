@@ -316,3 +316,25 @@ def test_run_config_refuses_existing_workspace_before_any_submission(tmp_path, m
     assert submitted == []
     assert original.read_text() == "keep original input\n"
     assert not (config.output_dir / "beame0.05_matGALLIUM").exists()
+
+
+def test_submit_combo_records_manifest_failures_and_attempts_remaining_jobs(tmp_path, monkeypatch):
+    cfg = _make_cfg(tmp_path, runs_per_combo=2)
+    attempted = []
+
+    def submit(**kwargs):
+        attempted.append(kwargs["iteration"])
+        return "12345"
+
+    def fail_record(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(run_grid.queue_adapter, "submit_run", submit)
+    monkeypatch.setattr(run_grid, "record_job", fail_record)
+    failures = run_grid._submit_combo(
+        {"beame": 0.1}, cfg, Path("/fake/bin"), MagicMock(dry_run=False)
+    )
+
+    assert attempted == [1, 2]
+    assert len(failures) == 2
+    assert all("submitted but manifest recording failed" in str(f.error) for f in failures)
