@@ -75,7 +75,7 @@ def test_grid_main_reports_all_submission_failures_and_exits_one(monkeypatch, ca
 
 
 def test_collect_sim_raises_on_nonzero_result(monkeypatch):
-    monkeypatch.setattr(submit, "resolve", lambda path, tool: {"output": "/runs"})
+    monkeypatch.setattr(submit, "result_directory", lambda path: Path("/runs"))
     monkeypatch.setattr("fluka.queue.collect_results.main", lambda path, **kwargs: 1)
 
     with pytest.raises(submit.CollectionError, match="collection failed"):

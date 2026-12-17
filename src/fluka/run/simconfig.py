@@ -18,54 +18,90 @@ GENERAL_KEYS = (
 _PATH_KEYS = ("input", "output", "custom_executable", "rfluka_path", "farm_out")
 
 
-def _config_relative_path(value, config_dir: Path) -> str:
-    path = Path(value)
-    return str(path if path.is_absolute() else config_dir / path)
+def config_relative_path(value: str, config_dir: Path) -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError(f"Expected a non-empty path, got {value!r}")
+    return str(config_dir / value)
 
 
-def load_sim(path) -> dict:
-    p = Path(path)
-    data = yaml.safe_load(p.read_text()) or {}
+def load_yaml(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise ValueError(f"{path}: invalid YAML: {error}") from error
     if not isinstance(data, dict):
-        raise ValueError(f"{p}: top level must be a mapping")
-    if "general" not in data or not isinstance(data["general"], dict):
-        raise ValueError(f"{p}: missing required 'general' section")
+        raise ValueError(f"{path}: top level must be a mapping")
     return data
 
 
-def resolve(path, tool: str) -> dict:
-    p = Path(path)
-    data = load_sim(p)
-    config_dir = p.parent if p.is_absolute() else Path.cwd() / p.parent
-    merged = dict(data["general"])
-    # analysis.output is an Excel filename, not the shared run directory.
-    if tool == "analysis":
-        merged.pop("output", None)
-    # grid reuses submit's batch-resource defaults (max_parallel, mem, farm_out, ...)
-    if tool == "grid":
-        submit_section = data.get("submit") or {}
-        if isinstance(submit_section, dict):
-            merged.update(submit_section)
-    # tool section overrides / adds
-    section = data.get(tool) or {}
+def load_sim(path) -> dict:
+    data = load_yaml(Path(path))
+    if not isinstance(data.get("general"), dict):
+        raise ValueError(f"{path}: missing required 'general' section")
+    return data
+
+
+def _section(data: dict, key: str) -> dict:
+    section = data.get(key)
+    if section is None:
+        return {}
     if not isinstance(section, dict):
-        raise ValueError(f"{p}: section '{tool}' must be a mapping")
-    merged.update(section)
-    # resolve path-valued keys relative to the config dir
-    for k in _PATH_KEYS:
-        # skip "output" for analysis tool: it's just a filename (xlsx), not a path
+        raise ValueError(f"section '{key}' must be a mapping")
+    return section
+
+
+def launch_tool(data: dict) -> str:
+    grid = _section(data, "grid")
+    if "parameters" in grid:
+        if not grid["parameters"]:
+            raise ValueError("grid.parameters must be a non-empty mapping")
+        return "grid"
+    return "submit"
+
+
+def _merged(data: dict, tool: str) -> dict:
+    view = dict(data["general"])
+    if tool == "grid":
+        view.update(_section(data, "submit"))
+    if tool == "analysis":
+        view.pop("output", None)  # analysis.output names the workbook
+    view.update(_section(data, tool))
+    if tool == "submit" and view.get("output") is None and isinstance(view.get("input"), str):
+        view["output"] = Path(view["input"]).stem
+    return view
+
+
+def _results_path(data: dict, config_dir: Path) -> str | None:
+    view = _merged(data, launch_tool(data))
+    if view.get("output") is None:
+        return None
+    return config_relative_path(view["output"], config_dir)
+
+
+def result_directory(path: str | Path) -> Path:
+    """Use the same output as the launch phase, including section overrides."""
+    output = _results_path(load_sim(path), Path(path).absolute().parent)
+    if not output:
+        raise ValueError(f"{path}: missing results directory (general.output)")
+    return Path(output)
+
+
+def resolve(path, tool: str) -> dict:
+    data = load_sim(path)
+    config_dir = Path(path).absolute().parent
+    merged = _merged(data, tool)
+    for k in (*_PATH_KEYS, "exe_path"):
         if k == "output" and tool == "analysis":
             continue
-        if merged.get(k):
-            merged[k] = _config_relative_path(merged[k], config_dir)
-    # routines: list of paths relative to config dir
-    if merged.get("routines"):
-        merged["routines"] = [_config_relative_path(r, config_dir) for r in merged["routines"]]
-    if merged.get("exe_path"):
-        merged["exe_path"] = _config_relative_path(merged["exe_path"], config_dir)
-    # keep the shared general.output available under a non-clashing name so an
-    # analysis section's `output` (an xlsx filename) never overwrites the dir
-    if data["general"].get("output"):
-        merged["_general_output"] = _config_relative_path(data["general"]["output"], config_dir)
+        if merged.get(k) is not None:
+            merged[k] = config_relative_path(merged[k], config_dir)
+    if merged.get("routines") is not None:
+        if not isinstance(merged["routines"], list):
+            raise ValueError("custom_exe.routines must be a list of paths")
+        merged["routines"] = [config_relative_path(r, config_dir) for r in merged["routines"]]
+    if tool == "analysis":
+        merged["_general_output"] = _results_path(data, config_dir)
+    elif data["general"].get("output"):
+        merged["_general_output"] = config_relative_path(data["general"]["output"], config_dir)
     merged["_config_dir"] = str(config_dir)
     return merged

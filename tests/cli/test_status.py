@@ -8,6 +8,11 @@ from fluka.run import status as S
 from fluka.run.manifest import Job, manifest_path_for, record_job
 
 
+@pytest.fixture(autouse=True)
+def offline_scheduler(monkeypatch):
+    monkeypatch.setattr("fluka.queue.backends.ts.TSBackend._queue_state", lambda self, job: None)
+
+
 def _write_manifest(out_dir, backend="ts"):
     record_job(
         manifest_path_for(out_dir),
@@ -54,8 +59,8 @@ def test_output_dir_relative_resolves_to_config_dir(tmp_path):
 
 def test_output_dir_missing_raises(tmp_path):
     p = tmp_path / "sim.yaml"
-    p.write_text("general:\n  input: example.inp\n")
-    with pytest.raises(Exception):
+    p.write_text("general: {}\n")
+    with pytest.raises(ValueError, match="output"):
         C._output_dir(p)
 
 
@@ -121,3 +126,41 @@ def test_json_output(tmp_path, capsys):
     C.main([str(sim), "--json"])
     data = json.loads(capsys.readouterr().out)
     assert data[0]["state"] == "DONE"
+
+
+def test_status_supports_actual_output_directory_after_collision(tmp_path):
+    actual = tmp_path / "out_1"
+    _write_manifest(actual)
+    assert C.build_status(actual)[0].job.run_dir.startswith(str(actual))
+
+
+def test_collect_polls_only_once_per_iteration(tmp_path, monkeypatch):
+    out = tmp_path / "results"
+    _write_manifest(out)
+    sim = _sim_yaml(tmp_path, out)
+    states = iter([S.RUNNING, S.DONE])
+    analyses = []
+    monkeypatch.setattr(
+        "fluka.queue.backends.ts.TSBackend.job_state", lambda *_: (next(states), "")
+    )
+    monkeypatch.setattr(C, "analyze_phase", analyses.append)
+    monkeypatch.setattr(C.time, "sleep", lambda _: None)
+    C.main([str(sim), "--watch", "1", "--collect"])
+    assert analyses == [sim]
+
+
+@pytest.mark.parametrize("seconds", ["0", "-1"])
+def test_watch_requires_positive_interval(tmp_path, seconds):
+    with pytest.raises(SystemExit) as exc:
+        C.main([str(tmp_path / "sim.yaml"), "--watch", seconds])
+    assert exc.value.code == 2
+
+
+def test_invalid_manifest_is_cli_error_without_traceback(tmp_path, capsys):
+    out = tmp_path / "results"
+    out.mkdir()
+    manifest_path_for(out).write_text('{"jobs": [{}]}')
+    with pytest.raises(SystemExit) as exc:
+        C.main([str(_sim_yaml(tmp_path, out))])
+    assert exc.value.code == 1
+    assert "Invalid manifest" in capsys.readouterr().err

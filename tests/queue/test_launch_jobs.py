@@ -295,8 +295,9 @@ def test_folder_mode_skips_invalid_continues_valid(tmp_path, monkeypatch, caplog
         importlib.reload(launch_jobs)
         import logging
 
-        with caplog.at_level(logging.ERROR):
+        with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as exc:
             launch_jobs.main()
+        assert exc.value.code == 1
 
     assert "non valido" in caplog.text
     output_dirs = [d for d in tmp_path.iterdir() if d.is_dir() and d.name != "configs"]
@@ -401,3 +402,56 @@ def test_prepare_jobs_gives_ts_an_absolute_input_path(tmp_path, monkeypatch):
     submitted_input = Path(prepared[0].job_info.input_file)
     assert submitted_input.is_absolute()
     assert submitted_input.parent.name == "job_0001"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_standalone_honors_rfluka_bin_and_sets_slots_once(tmp_path, monkeypatch, dry_run):
+    from fluka.cli import submit
+    from fluka.queue.backends.ts import TSBackend
+    from fluka.queue.core.config import build_submit_args
+    from fluka.run.simconfig import resolve
+
+    (tmp_path / "input.inp").write_text("RANDOMIZ 1.0 1.\nSTART\n")
+    p = tmp_path / "sim.yaml"
+    p.write_text(
+        "general: {input: input.inp, output: out, backend: ts, rfluka_path: mybin}\n"
+        "submit: {njobs: 2, max_parallel: 3}\n"
+    )
+    slots, launches = [], []
+    monkeypatch.setattr("fluka.queue.core.display.confirm", lambda: True)
+    monkeypatch.setattr("fluka.queue.core.fluka.detect_fluka_path", lambda: pytest.fail("auto"))
+    monkeypatch.setattr("fluka.queue.service.set_ts_slots", slots.append)
+
+    def submit_job(self, script, info, args):
+        launches.append(info.fluka_path)
+        return "123"
+
+    monkeypatch.setattr(TSBackend, "submit", submit_job)
+    cfg = build_submit_args(resolve(p, "submit"), submit.BACKENDS)
+    cfg.dry_run = dry_run
+    submit.run_submission(cfg)
+    assert slots == ([] if dry_run else [3])
+    assert launches == [str(tmp_path / "mybin")] * 2
+
+
+@pytest.mark.parametrize("benchmark", [False, True])
+def test_invalid_yaml_counts_as_folder_failure_without_skipping_valid_runs(
+    tmp_path, monkeypatch, benchmark
+):
+    from fluka.queue import launch_jobs
+
+    (tmp_path / "invalid.yaml").write_text("backend: [")
+    (tmp_path / "ok.yaml").write_text(
+        "backend: ts\ninput: ok.inp\nnjobs: 1\ndry_run: true\nrfluka_path: ./bin\n"
+    )
+    (tmp_path / "ok.inp").write_text("RANDOMIZ 1.0 1.\nSTART\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(launch_jobs.display, "confirm", lambda *_: True)
+    monkeypatch.setattr(launch_jobs.fluka, "detect_fluka_path", lambda: pytest.fail("auto"))
+    count = (
+        launch_jobs.run_benchmark("extensive", str(tmp_path))
+        if benchmark
+        else launch_jobs.run_folder(str(tmp_path))
+    )
+    assert count == 1
+    assert (tmp_path / "ok" / "job_0001" / "ok_0001.inp").exists()

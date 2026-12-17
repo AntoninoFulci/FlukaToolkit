@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -5,6 +6,7 @@ from pathlib import Path
 
 from fluka.queue.backends.base import JobInfo, QueueBackend
 from fluka.queue.backends.registry import new_backends
+from fluka.queue.backends.ts import set_ts_slots
 from fluka.queue.core import filesystem, fluka
 from fluka.queue.core.config import SubmissionConfig
 from fluka.run.manifest import Job, manifest_path_for, parse_job_id, record_job
@@ -46,19 +48,19 @@ def _record_success(
     backend: QueueBackend,
     result: str,
 ) -> None:
-    extra = backend.manifest_extra(job.job_info, job.job_dir, config)
-    manifest_job = Job(
-        combo=Path(config.input).stem,
-        run_idx=job.iteration,
-        run_name=job.job_dir.name,
-        run_dir=str(job.job_dir),
-        backend=config.backend,
-        job_id=parse_job_id(config.backend, result),
-        input_file=Path(job.job_info.input_file).name,
-        submitted_at=datetime.now(timezone.utc).isoformat(),
-        extra=extra,
-    )
     try:
+        extra = backend.manifest_extra(job.job_info, job.job_dir, config)
+        manifest_job = Job(
+            combo=Path(config.input).stem,
+            run_idx=job.iteration,
+            run_name=job.job_dir.name,
+            run_dir=str(job.job_dir),
+            backend=config.backend,
+            job_id=parse_job_id(config.backend, result),
+            input_file=Path(job.job_info.input_file).name,
+            submitted_at=datetime.now(timezone.utc).isoformat(),
+            extra=extra,
+        )
         record_job(manifest_path_for(job.job_dir.parent), manifest_job)
     except (OSError, ValueError) as error:
         raise ManifestRecordError(
@@ -69,10 +71,13 @@ def _record_success(
 def prepare_jobs(config: SubmissionConfig, fluka_path: str) -> list[PreparedJob]:
     if config.custom_exe is not None and not os.path.isfile(config.custom_exe):
         raise FileNotFoundError(f"Custom exe non trovato: {config.custom_exe}")
-
-    base_name = Path(config.input).stem
+    source = Path(config.input)
+    fluka.patch_cards(source.read_text(), 1, config.nprim, source=source)
+    base_name = source.stem
     output_dir = Path(filesystem.setup_output_dir(base_name, config.output_dir))
-    used_seeds = fluka.scan_existing_seeds(output_dir)
+    logging.info("Output directory: %s", output_dir.absolute())
+    # setup_output_dir exclusively creates a new directory, including on collision.
+    used_seeds: set[int] = set()
     prepared: list[PreparedJob] = []
 
     for iteration in range(1, config.njobs + 1):
@@ -146,4 +151,6 @@ def submit_jobs(
         raise ValueError(f"Backend sconosciuto: {config.backend!r}") from error
     backend.validate(config)
     prepared = prepare_jobs(config, fluka_path)
+    if config.backend == "ts" and config.max_parallel is not None and not config.dry_run:
+        set_ts_slots(config.max_parallel)
     return submit_prepared(config, prepared, backend)

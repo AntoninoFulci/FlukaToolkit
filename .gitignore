@@ -23,6 +23,7 @@ scripts/private/
 # Fluka simulation outputs and related files, never pushed to GitHub
 *~
 **results/
+**results_[0-9]*/
 
 # Project-local compiled custom FLUKA executable and build artifacts
 .fluka/

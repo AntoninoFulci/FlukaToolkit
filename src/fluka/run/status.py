@@ -24,6 +24,8 @@ class JobStatus:
 def resolve_all(jobs, backends, args=None) -> list[JobStatus]:
     out = []
     for job in jobs:
+        if job.backend not in backends:
+            raise ValueError(f"Unknown backend {job.backend!r} in manifest")
         backend = backends[job.backend]
         state, detail = backend.job_state(job, args)
         out.append(JobStatus(job=job, state=state, detail=detail))

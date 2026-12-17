@@ -4,9 +4,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from fluka.queue.backends.base import SCHEDULER_RESOURCE_KEYS, QueueBackend
+from fluka.queue.backends.base import SCHEDULER_RESOURCE_KEYS, QueueBackend, validate_positive_int
+from fluka.run.simconfig import config_relative_path, load_yaml
 
 # general-section keys (see fluka.run.simconfig.GENERAL_KEYS) that are mapped
 # to typed fields explicitly below rather than blindly overlaid onto the
@@ -53,6 +52,15 @@ class SubmissionConfig:
     stderr: str = "job_$(Cluster)_$(Process).err"
     log: str = "job_$(Cluster)_$(Process).log"
     benchmark_priority_queue: str | None = None
+    rfluka_path: str | None = None
+    max_parallel: int | None = None
+
+    def __post_init__(self) -> None:
+        validate_positive_int(self.backend, "njobs", self.njobs)
+        if self.nprim is not None:
+            validate_positive_int(self.backend, "nprim", self.nprim)
+        if self.max_parallel is not None:
+            validate_positive_int(self.backend, "max_parallel", self.max_parallel)
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SubmissionConfig":
@@ -71,15 +79,10 @@ def _configured_resource_keys(values: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(key for key in values if key in SCHEDULER_RESOURCE_KEYS)
 
 
-def _config_relative_path(value: Any, config_dir: Path) -> str:
-    path = Path(value)
-    return str(path if path.is_absolute() else config_dir / path)
-
-
 def _resolve_legacy_paths(values: dict[str, Any], config_dir: Path) -> None:
-    for key in ("input", "output_dir", "custom_exe", "farm_out"):
-        if values.get(key):
-            values[key] = _config_relative_path(values[key], config_dir)
+    for key in ("input", "output_dir", "custom_exe", "farm_out", "rfluka_path"):
+        if values.get(key) is not None:
+            values[key] = config_relative_path(values[key], config_dir)
 
 
 def _parser_defaults(backend: QueueBackend) -> dict[str, Any]:
@@ -96,13 +99,11 @@ def _parser_defaults(backend: QueueBackend) -> dict[str, Any]:
 
 
 def _validate_submission_values(values: dict[str, Any], source: str) -> None:
-    if values.get("njobs") is not None:
+    if isinstance(values.get("njobs"), str):
         try:
             values["njobs"] = int(values["njobs"])
         except (ValueError, TypeError):
             raise ValueError(f"'njobs' deve essere un intero, trovato: {values.get('njobs')!r}")
-        if values["njobs"] < 1:
-            raise ValueError(f"'njobs' deve essere >= 1, trovato: {values['njobs']}")
 
     if values.get("input") is None:
         raise ValueError(f"Campo 'input' mancante {source}")
@@ -116,17 +117,11 @@ def _validate_submission_values(values: dict[str, Any], source: str) -> None:
 
 def load_submission_config(path: str, backends: dict[str, QueueBackend]) -> SubmissionConfig:
     config_path = Path(path)
-    config_dir = (
-        config_path.parent if config_path.is_absolute() else Path.cwd() / config_path.parent
-    )
-    with config_path.open() as f:
-        data = yaml.safe_load(f)
-
-    if not isinstance(data, dict):
-        raise ValueError(f"Il file YAML deve contenere un dizionario: {path!r}")
+    config_dir = config_path.absolute().parent
+    data = load_yaml(config_path)
 
     backend_name = data.get("backend")
-    if not backend_name:
+    if not isinstance(backend_name, str) or not backend_name:
         raise ValueError(f"Campo 'backend' mancante in {path!r}")
     if backend_name not in backends:
         raise ValueError(f"Backend sconosciuto {backend_name!r}. Disponibili: {sorted(backends)}")
@@ -156,7 +151,7 @@ def submission_config_from_view(view: dict, backends: dict[str, QueueBackend]) -
     never a dry run.
     """
     backend_name = view.get("backend")
-    if not backend_name:
+    if not isinstance(backend_name, str) or not backend_name:
         raise ValueError("Campo 'backend' mancante nella configurazione")
     if backend_name not in backends:
         raise ValueError(f"Backend sconosciuto {backend_name!r}. Disponibili: {sorted(backends)}")
@@ -179,6 +174,8 @@ def submission_config_from_view(view: dict, backends: dict[str, QueueBackend]) -
     defaults["input"] = view.get("input")
     defaults["dry_run"] = False
     defaults["output_dir"] = view.get("output")
+    defaults["rfluka_path"] = view.get("rfluka_path")
+    defaults["max_parallel"] = view.get("max_parallel")
     defaults["custom_exe"] = view.get("custom_executable")
     defaults["use_dpm"] = bool(view.get("use_dpm", False))
     if view.get("primaries") is not None:

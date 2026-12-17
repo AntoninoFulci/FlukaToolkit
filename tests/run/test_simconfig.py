@@ -94,3 +94,36 @@ def test_resolve_custom_exe_path_and_defaults(tmp_path):
     from pathlib import Path
 
     assert Path(v["exe_path"]) == (tmp_path / "build" / "myexe")  # resolved rel config dir
+
+
+@pytest.mark.parametrize(
+    ("config", "tool", "expected"),
+    [
+        ("general: {input: nested/test.inp}\nsubmit: {njobs: 1}", "submit", "test"),
+        (BASE + "grid: {parameters: {beame: [1]}, output: runs}", "grid", "runs"),
+        ("general: {output: foo}\nsubmit: {output: bar}", "submit", "bar"),
+    ],
+)
+def test_results_directory_matches_submission_and_analysis(
+    tmp_path, config, tool, expected, monkeypatch
+):
+    from fluka.run.simconfig import result_directory
+
+    p = _write(tmp_path, config + "\nanalysis: {output: results.xlsx}\n")
+    monkeypatch.chdir(tmp_path.parent)
+    assert result_directory(p) == tmp_path / expected
+    assert resolve(p, tool)["output"] == str(tmp_path / expected)
+    analysis = resolve(p, "analysis")
+    assert analysis["_general_output"] == str(tmp_path / expected)
+    assert analysis["output"] == "results.xlsx"
+
+
+@pytest.mark.parametrize(
+    "invalid", ["grid: []", "grid: {parameters: {}}", "grid: {parameters: null}"]
+)
+def test_invalid_grid_cannot_trigger_standalone_submission(tmp_path, invalid):
+    from fluka.run.orchestrator import launch
+
+    p = _write(tmp_path, "general: {}\n" + invalid)
+    with pytest.raises(ValueError, match="grid"):
+        launch(p)

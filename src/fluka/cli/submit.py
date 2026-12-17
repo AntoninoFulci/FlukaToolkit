@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 
+from fluka.cli._common import cli_errors
 from fluka.queue.core.config import build_submit_args
 from fluka.queue.launch_jobs import (
     BACKENDS,
     configure_logging,
-    log_submission_batch,
     run_submission,
 )
-from fluka.queue.service import SubmissionBatchError
-from fluka.run.simconfig import resolve
+from fluka.run.simconfig import resolve, result_directory
 
 
 class CollectionError(RuntimeError):
@@ -26,11 +24,11 @@ def run_sim(path) -> None:
 def collect_sim(path) -> None:
     """Collect ROOT files produced by a submitted run into root_files/.
 
-    Collect from general.output, resolved relative to sim.yaml.
+    Use the same results directory as the launch and analysis phases.
     """
     from fluka.queue import collect_results
 
-    output_dir = Path(resolve(path, "submit")["output"])
+    output_dir = result_directory(path)
     if collect_results.main(output_dir, preserve_jobs=True) != 0:
         raise CollectionError(f"collection failed for {output_dir}")
 
@@ -41,16 +39,10 @@ def main() -> None:
     ap.add_argument("config", type=Path, help="submit config.yaml or sim.yaml")
     ap.add_argument("--grid", action="store_true", help="run grid generation before submitting")
     args = ap.parse_args()
-    try:
+    with cli_errors():
         if args.grid:
             from fluka.cli.grid import run_sim as run_grid
 
             run_grid(args.config)
             return
         run_sim(args.config)
-    except SubmissionBatchError as error:
-        log_submission_batch(error)
-        raise SystemExit(1) from error
-    except (OSError, ValueError, RuntimeError) as error:
-        print(error, file=sys.stderr)
-        raise SystemExit(1) from error

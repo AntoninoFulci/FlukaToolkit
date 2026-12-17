@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,6 +9,7 @@ import tempfile
 from importlib.resources import files
 from pathlib import Path
 
+from fluka.cli._common import cli_errors
 from fluka.run.simconfig import resolve
 
 
@@ -46,7 +47,15 @@ def resolve_routines(routines, defaults_dir=_DEFAULTS_DIR, use_defaults=True) ->
 def build_command(section: dict, build_dir, resolved_routines) -> list[str]:
     use_rntuple = "1" if section.get("rntuple") else "0"
     name = section.get("name") or "rootfluka"
+    # Make expands NAME and OBJS again in targets and shell recipes.
+    if not isinstance(name, str) or not re.fullmatch(r"[\w][\w.-]*", name):
+        raise ValueError(f"Invalid custom_exe.name: {name!r}")
+    for path in resolved_routines:
+        if not re.fullmatch(r"[\w][\w.-]*\.f", Path(path).name):
+            raise ValueError(f"Expected a simple .f routine filename: {path}")
     objs = [Path(r).with_suffix(".o").name for r in resolved_routines]
+    if len(set(objs)) != len(objs):
+        raise ValueError("Duplicate object names in custom_exe.routines")
     return [
         "make",
         "-C",
@@ -71,26 +80,24 @@ def compile_exe(section: dict, *, force: bool = False) -> Path:
     routines = resolve_routines(
         section.get("routines"), _DEFAULTS_DIR, use_defaults=section.get("use_defaults", True)
     )
-    build_dir = Path(tempfile.mkdtemp(prefix="fluka-compile-"))
-    try:
-        for item in ("Makefile", "src"):
-            s = _ROOT_DIR / item
-            if s.is_dir():
-                shutil.copytree(s, build_dir / item)
-            else:
-                shutil.copy(s, build_dir / item)
+    with tempfile.TemporaryDirectory(prefix="fluka-compile-") as work:
+        build_dir = Path(work)
+        command = build_command(section, build_dir, routines)
+        shutil.copy(_ROOT_DIR / "Makefile", build_dir)
+        shutil.copytree(_ROOT_DIR / "src", build_dir / "src")
         for f in routines:
             shutil.copy(f, build_dir / Path(f).name)
-        subprocess.run(build_command(section, build_dir, routines), check=True)
+        subprocess.run(command, check=True)
         built = build_dir / "RootFlukaExecutables" / name
-        if not built.exists():
+        if not built.is_file():
             raise RuntimeError(f"expected compiled binary not found: {built}")
         exe.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(built, exe)
-        os.chmod(exe, 0o755)
+        with tempfile.TemporaryDirectory(dir=exe.parent) as stage:
+            staged = Path(stage) / exe.name
+            shutil.copyfile(built, staged)
+            staged.chmod(0o755)
+            staged.replace(exe)
         return exe
-    finally:
-        shutil.rmtree(build_dir, ignore_errors=True)
 
 
 def run_sim(path) -> None:
@@ -101,4 +108,5 @@ def run_sim(path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Compile FLUKA ROOT-output routines")
     ap.add_argument("config", type=Path, help="sim.yaml")
-    run_sim(ap.parse_args().config)
+    with cli_errors():
+        run_sim(ap.parse_args().config)

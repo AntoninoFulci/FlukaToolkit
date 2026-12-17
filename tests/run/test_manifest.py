@@ -85,3 +85,32 @@ def test_parse_job_id_dry_run_passthrough():
     # dry-run outputs have no numeric id; return the raw string trimmed
     out = "[dry run] ts rfluka -M 1 x.inp"
     assert parse_job_id("ts", out) == out.strip()
+
+
+def test_failed_replace_leaves_original_manifest_intact(tmp_path, monkeypatch):
+    manifest = manifest_path_for(tmp_path)
+    record_job(manifest, _job())
+    original = manifest.read_bytes()
+    before = set(tmp_path.iterdir())
+
+    def unavailable(self, target):
+        assert manifest.read_bytes() == original
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", unavailable)
+    with pytest.raises(OSError, match="disk full"):
+        record_job(manifest, _job(job_id="8"))
+    assert manifest.read_bytes() == original
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize(
+    "bad", [{"extra": None}, {"run_idx": True}, {"backend": []}, {"run_dir": 3}, {"run_dir": ""}]
+)
+def test_bad_entry_cannot_overwrite_manifest(tmp_path, bad):
+    manifest = manifest_path_for(tmp_path)
+    original = json.dumps({"jobs": [vars(_job()) | bad]})
+    manifest.write_text(original)
+    with pytest.raises(ValueError, match="Invalid manifest"):
+        record_job(manifest, _job())
+    assert manifest.read_text() == original

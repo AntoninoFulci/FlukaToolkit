@@ -44,7 +44,8 @@ FLUKA_OPT_INTOBJS 	:= $(shell fluka-config --intobjs)
 # SYS_LDFLAGS := -lz
 ifeq ($(OS),Darwin)
 	ifeq ($(ARCH),arm64)
-		export MACOSX_DEPLOYMENT_TARGET = 26.0
+		# Older gfortran releases infer an invalid macOS version on newer hosts.
+		export MACOSX_DEPLOYMENT_TARGET ?= $(shell sw_vers -productVersion | cut -d. -f1,2)
 		SYS_LDFLAGS += -lc++
 	endif
 endif

@@ -278,3 +278,31 @@ def test_submit_prepared_aggregates_oserror_and_attempts_later_jobs(tmp_path):
     assert backend.attempted == [1, 2, 3]
     assert [failure.iteration for failure in exc.value.failures] == [2]
     assert exc.value.summary.results == ((1, "job 1"), (3, "job 3"))
+
+
+@pytest.mark.parametrize("text", ["START 1.\n", "RANDOMIZ 1. 2.\n", "RANDOMIZ 1. 2.\nSTART\n"])
+def test_bad_input_rejected_before_output_created(tmp_path, text):
+    src = tmp_path / "bad.inp"
+    src.write_text(text)
+    output = tmp_path / "out"
+    config = SubmissionConfig(
+        backend="ts", input=str(src), output_dir=str(output), njobs=1, nprim=1000000000
+    )
+    with pytest.raises(ValueError):
+        queue_service.prepare_jobs(config, "/bin")
+    assert not output.exists()
+
+
+def test_empty_scheduler_reply_is_reported_without_repeating_submissions(tmp_path):
+    class EmptyReplyBackend(RecordingBackend):
+        def submit(self, script_path, job_info, config):
+            self.attempted.append(job_info.iteration)
+            return "" if job_info.iteration == 1 else "12"
+
+    backend = EmptyReplyBackend()
+    config = SubmissionConfig(backend="ts", input="sim.inp", njobs=2)
+    with pytest.raises(SubmissionBatchError) as exc:
+        submit_prepared(config, _prepared(tmp_path, (1, 2)), backend)
+    assert backend.attempted == [1, 2]
+    assert [f.iteration for f in exc.value.failures] == [1]
+    assert [j.job_id for j in load_manifest(manifest_path_for(tmp_path))] == ["12"]

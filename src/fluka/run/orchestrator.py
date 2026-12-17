@@ -4,10 +4,10 @@ import argparse
 import sys
 from pathlib import Path
 
+from fluka.cli._common import cli_errors
 from fluka.cli.compile import compile_exe
-from fluka.queue.launch_jobs import configure_logging, log_submission_batch
-from fluka.queue.service import SubmissionBatchError
-from fluka.run.simconfig import load_sim, resolve
+from fluka.queue.launch_jobs import configure_logging
+from fluka.run.simconfig import launch_tool, load_sim, resolve
 
 
 def _run_collect(sim: Path) -> None:
@@ -48,12 +48,12 @@ def _do_submit(sim_path, exe) -> None:
 def launch(sim_path) -> None:
     sim = Path(sim_path)
     data = load_sim(sim)
+    tool = launch_tool(data)
     exe = None
     if "custom_exe" in data:
         recompile = bool((data.get("general") or {}).get("recompile", False))
         exe = compile_exe(resolve(sim, "custom_exe"), force=recompile)
-    grid = data.get("grid") or {}
-    if grid.get("parameters"):
+    if tool == "grid":
         _do_grid(sim, exe)
     else:
         _do_submit(sim, exe)
@@ -86,11 +86,5 @@ def main() -> None:
         ap.add_argument("sim", type=Path, help="sim.yaml (compile + grid/submit)")
         action = launch
     args = ap.parse_args(argv)
-    try:
+    with cli_errors():
         action(args.sim)
-    except SubmissionBatchError as error:
-        log_submission_batch(error)
-        raise SystemExit(1) from error
-    except (OSError, ValueError, RuntimeError) as error:
-        print(error, file=sys.stderr)
-        raise SystemExit(1) from error

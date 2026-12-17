@@ -537,3 +537,23 @@ def test_condor_error_alias_matches_direct_legacy_and_merged_config(tmp_path):
     merged = submission_config_from_view(resolve(sim_path, "submit"), backends)
 
     assert direct.stderr == legacy.stderr == merged.stderr == "custom.err"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("njobs", True),
+        ("njobs", 1.5),
+        ("primaries", 0),
+        ("primaries", 5.2),
+        ("max_parallel", -1),
+        ("max_parallel", False),
+    ],
+)
+def test_submit_rejects_bad_counts(tmp_path, field, value):
+    from fluka.queue.backends.registry import new_backends
+    from fluka.queue.core.config import build_submit_args
+
+    view = resolve(_write_sim(tmp_path), "submit")
+    with pytest.raises(ValueError):
+        build_submit_args(view | {field: value}, new_backends())

@@ -1,6 +1,8 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import fluka.cli.compile as compile_module
 from fluka.cli.compile import _exe_path, build_command, compile_exe, resolve_routines
 from fluka.run.simconfig import resolve
@@ -127,3 +129,39 @@ def test_compile_exe_persists_and_skips(tmp_path, monkeypatch):
     assert calls["make"] == 1
     compile_exe(section, force=True)  # forced -> rebuild
     assert calls["make"] == 2
+
+
+def test_rejects_unsafe_make_names_before_execution(tmp_path, monkeypatch):
+    cases = [
+        {"name": "../target"},
+        {"name": "bad;name"},
+        {"name": "$(MAKE)"},
+        {"routines": [str(tmp_path / "Makefile")]},
+        {"routines": [str(tmp_path / "two words.f")]},
+    ]
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected make"))
+    for opts in cases:
+        with pytest.raises(ValueError):
+            compile_exe({"_config_dir": str(tmp_path), **opts})
+
+
+def test_failed_install_keeps_prior_binary(tmp_path, monkeypatch):
+    exe = tmp_path / "bin" / "old"
+    exe.parent.mkdir()
+    exe.write_bytes(b"old executable")
+
+    def build(cmd, **kwargs):
+        out = Path(cmd[2]) / "RootFlukaExecutables" / "rootfluka"
+        out.parent.mkdir()
+        out.write_bytes(b"new binary")
+
+    def fail_install(self, target):
+        assert Path(target) == exe
+        raise OSError("no space")
+
+    monkeypatch.setattr(subprocess, "run", build)
+    monkeypatch.setattr(Path, "replace", fail_install)
+    with pytest.raises(OSError, match="no space"):
+        compile_exe({"exe_path": str(exe)}, force=True)
+    assert exe.read_bytes() == b"old executable"
+    assert list(exe.parent.iterdir()) == [exe]

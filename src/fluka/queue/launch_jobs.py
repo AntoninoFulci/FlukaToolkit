@@ -2,8 +2,10 @@
 
 import logging
 import os
+import re
 import sys
 from argparse import ArgumentParser, RawTextHelpFormatter
+from pathlib import Path
 from typing import TypedDict
 
 from fluka.queue.backends.base import QueueBackend
@@ -173,7 +175,11 @@ def run_submission(args: SubmissionConfig) -> SubmissionSummary | None:
     if not args.input.endswith(".inp"):
         raise ValueError("Input file must end with .inp")
 
-    fluka_path, fluka_folder = fluka.detect_fluka_path()
+    if args.rfluka_path:
+        fluka_path = args.rfluka_path
+        fluka_folder = str(Path(fluka_path).parent)
+    else:
+        fluka_path, fluka_folder = fluka.detect_fluka_path()
     try:
         backend = BACKENDS[args.backend]
     except KeyError as error:
@@ -206,161 +212,80 @@ def run_submission(args: SubmissionConfig) -> SubmissionSummary | None:
     return summary
 
 
-def run_folder(folder: str) -> int:
-    yaml_files = sorted(f for f in os.listdir(folder) if f.endswith((".yaml", ".yml")))
-    yaml_paths = [os.path.join(folder, f) for f in yaml_files]
-
-    if not yaml_paths:
-        logging.warning("Nessun file YAML trovato in %r", folder)
-        return 0
-
-    configs = []
-    for path in yaml_paths:
-        try:
-            cfg = config.load_yaml_config(path, BACKENDS)
-            BACKENDS[cfg.backend].validate(cfg)
-            configs.append((path, cfg))
-        except (OSError, ValueError, RuntimeError) as e:
-            logging.error("File %r non valido: %s", path, e)
-
-    if not configs:
-        logging.error("Nessuna configurazione valida trovata.")
-        return 0
-
-    C = display.COLORS
-    rows = [["File", "Backend", "N. job"]]
-    for path, cfg in configs:
-        rows.append(
-            [
-                os.path.basename(path),
-                f"{C['M']}{cfg.backend}{C['RE']}",
-                f"{C['M']}{cfg.njobs}{C['RE']}",
-            ]
-        )
-    display.print_table(rows)
-
-    if not display.confirm(f"Procedere con {len(configs)} lanci? (yes/no): "):
-        logging.info("Lancio annullato.")
-        return 0
-
-    fluka_path, _ = fluka.detect_fluka_path()
-    failures = 0
-    for path, cfg in configs:
-        try:
-            logging.info("Avvio: %s", os.path.basename(path))
-            summary = submit_jobs(cfg, fluka_path, BACKENDS)
-            log_summary(summary)
-        except SubmissionBatchError as e:
-            log_submission_batch(e)
-            failures += 1
-        except (OSError, ValueError, RuntimeError) as e:
-            logging.error("Errore in %r: %s", path, e)
-            failures += 1
-    return failures
-
-
-def _has_start_card(inp_path: str) -> bool:
-    """Return True if the FLUKA input file contains a START card."""
-    with open(inp_path) as f:
-        return any(line.startswith("START") for line in f)
-
-
-def run_benchmark(mode: str, target: str) -> int:
-    C = display.COLORS
-
-    if os.path.isdir(target):
-        yaml_files = sorted(f for f in os.listdir(target) if f.endswith((".yaml", ".yml")))
-        yaml_paths = [os.path.join(target, f) for f in yaml_files]
-
-        if not yaml_paths:
-            logging.warning("Nessun file YAML trovato in %r", target)
-            return 0
-
-        configs = []
-        for path in yaml_paths:
-            try:
-                cfg = config.load_yaml_config(path, BACKENDS)
-                BACKENDS[cfg.backend].validate(cfg)
-                configs.append((path, cfg))
-            except (OSError, ValueError, RuntimeError) as e:
-                logging.error("File %r non valido: %s", path, e)
-
-        if not configs:
-            logging.error("Nessuna configurazione valida trovata.")
-            return 0
-
-        for path, cfg in configs:
-            _apply_benchmark_overrides(cfg, mode, BACKENDS[cfg.backend])
-
-        params = _BENCHMARK_MODES[mode]
-        print(
-            f"\n[BENCHMARK MODE: {mode} — "
-            f"njobs={params['njobs']}, nprim={params['nprim']}"
-            + (", priority_queue override active" if params["use_priority_queue"] else "")
-            + "]"
-        )
-        rows = [["File", "Backend", "N. job (benchmark)"]]
-        for path, cfg in configs:
-            rows.append(
-                [
-                    os.path.basename(path),
-                    f"{C['M']}{cfg.backend}{C['RE']}",
-                    f"{C['M']}{cfg.njobs}{C['RE']}",
-                ]
-            )
-        display.print_table(rows)
-
-        if not display.confirm(f"Procedere con {len(configs)} lanci benchmark? (yes/no): "):
-            logging.info("Lancio annullato.")
-            return 0
-
-        fluka_path, _ = fluka.detect_fluka_path()
-        failures = 0
-        for path, cfg in configs:
-            try:
-                logging.info("Avvio benchmark: %s", os.path.basename(path))
-                if cfg.nprim is not None and not _has_start_card(cfg.input):
-                    logging.warning(
-                        "Nessuna card START in %r — nprim ignorato per questo lancio.", cfg.input
-                    )
-                    cfg.nprim = None
-                summary = submit_jobs(cfg, fluka_path, BACKENDS)
-                log_summary(summary)
-            except SubmissionBatchError as e:
-                log_submission_batch(e)
-                failures += 1
-            except (OSError, ValueError, RuntimeError) as e:
-                logging.error("Errore in %r: %s", path, e)
-                failures += 1
-        return failures
-
-    else:
-        cfg = config.load_yaml_config(target, BACKENDS)
-
-        backend = BACKENDS[cfg.backend]
-        backend.validate(cfg)
-        _apply_benchmark_overrides(cfg, mode, backend)
-
-        if cfg.nprim is not None and not _has_start_card(cfg.input):
+def _prepare_benchmark(cfg: SubmissionConfig, mode: str) -> None:
+    _apply_benchmark_overrides(cfg, mode, BACKENDS[cfg.backend])
+    with open(cfg.input) as stream:
+        if not any(re.match(r"^START(?:\s|$)", line) for line in stream):
             logging.warning(
                 "Nessuna card START in %r — nprim ignorato per questo lancio.", cfg.input
             )
             cfg.nprim = None
 
-        params = _BENCHMARK_MODES[mode]
-        print(
-            f"\n[BENCHMARK MODE: {mode} — "
-            f"njobs={params['njobs']}, nprim={params['nprim']}"
-            + (", priority_queue override active" if params["use_priority_queue"] else "")
-            + "]"
-        )
-        if not display.confirm("Procedere con lancio benchmark? (yes/no): "):
-            logging.info("Lancio annullato.")
-            return 0
-        fluka_path, _ = fluka.detect_fluka_path()
-        summary = submit_jobs(cfg, fluka_path, BACKENDS)
-        log_summary(summary)
+
+def run_folder(folder: str, *, benchmark: str | None = None) -> int:
+    paths = sorted(p for p in Path(folder).iterdir() if p.suffix in {".yaml", ".yml"})
+    if not paths:
+        logging.warning("Nessun file YAML trovato in %r", folder)
         return 0
+
+    configs = []
+    failures = 0
+    for path in paths:
+        try:
+            cfg = config.load_yaml_config(str(path), BACKENDS)
+            if benchmark:
+                _prepare_benchmark(cfg, benchmark)
+            BACKENDS[cfg.backend].validate(cfg)
+            configs.append((path, cfg))
+        except (OSError, ValueError, RuntimeError) as error:
+            logging.error("File %s non valido: %s", path, error)
+            failures += 1
+
+    if not configs:
+        logging.error("Nessuna configurazione valida trovata.")
+        return failures
+
+    rows = [["File", "Backend", "N. job"]]
+    rows.extend([path.name, cfg.backend, str(cfg.njobs)] for path, cfg in configs)
+    display.print_table(rows)
+    if not display.confirm(f"Procedere con {len(configs)} lanci? (yes/no): "):
+        logging.info("Lancio annullato.")
+        return failures
+
+    default_bin = None
+    for path, cfg in configs:
+        try:
+            logging.info("Avvio: %s", path.name)
+            if not cfg.rfluka_path and default_bin is None:
+                default_bin, _ = fluka.detect_fluka_path()
+            fluka_path = cfg.rfluka_path or default_bin
+            if not fluka_path:
+                raise fluka.FlukaNotFoundError("FLUKA bin directory missing")
+            log_summary(submit_jobs(cfg, fluka_path, BACKENDS))
+        except SubmissionBatchError as error:
+            log_submission_batch(error)
+            failures += 1
+        except (OSError, ValueError, RuntimeError) as error:
+            logging.error("Errore in %s: %s", path, error)
+            failures += 1
+    return failures
+
+
+def run_benchmark(mode: str, target: str) -> int:
+    params = _BENCHMARK_MODES[mode]
+    print(
+        f"\n[BENCHMARK MODE: {mode} — "
+        f"njobs={params['njobs']}, nprim={params['nprim']}"
+        + (", priority_queue override active" if params["use_priority_queue"] else "")
+        + "]"
+    )
+    if os.path.isdir(target):
+        return run_folder(target, benchmark=mode)
+
+    cfg = config.load_yaml_config(target, BACKENDS)
+    _prepare_benchmark(cfg, mode)
+    run_submission(cfg)
+    return 0
 
 
 def main() -> None:
