@@ -179,8 +179,10 @@ make cleanall   # wipe the entire RootFlukaExecutables/ directory
 
 ### Run FLUKA with the executable
 
+From the directory containing `example.inp`, use the binary built above.
+
 ```bash
-rfluka -M 1 -e src/fluka/root_output/RootFlukaExecutables/rootfluka example.inp
+rfluka -M 1 -e "$compile_dir/RootFlukaExecutables/rootfluka" example.inp
 ```
 
 ## The `compilerf` helper

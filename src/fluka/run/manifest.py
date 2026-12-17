@@ -66,10 +66,20 @@ def load_manifest(manifest_path: str | Path) -> list[Job]:
 
 
 def record_job(manifest_path: str | Path, job: Job) -> None:
+    import fcntl
+
     p = Path(manifest_path)
-    jobs = load_manifest(p)
-    jobs.append(job)
     p.parent.mkdir(parents=True, exist_ok=True)
+    # Lock a stable sibling: replacing the manifest changes its inode, so
+    # a lock on the manifest itself would let writers lose each other's jobs.
+    with p.with_name(p.name + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        jobs = load_manifest(p)
+        jobs.append(job)
+        _write_manifest(p, jobs)
+
+
+def _write_manifest(p: Path, jobs: list[Job]) -> None:
     # Publish a complete snapshot. A concurrent status reader must never see
     # a truncated manifest, even when the filesystem runs out of space.
     payload = json.dumps({"jobs": [vars(j) for j in jobs]}, separators=(",", ":"))

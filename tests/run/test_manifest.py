@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,19 @@ def test_record_appends(tmp_path):
     record_job(mp, _job(run_idx=2, run_name="run_0002", job_id="8"))
     jobs = load_manifest(mp)
     assert [j.job_id for j in jobs] == ["7", "8"]
+
+
+def test_concurrent_recorders_keep_every_job(tmp_path):
+    manifest = manifest_path_for(tmp_path)
+    job_ids = [str(i) for i in range(20)]
+
+    def submit(job_id):
+        record_job(manifest, _job(job_id=job_id))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(submit, job_ids))
+
+    assert sorted(job.job_id for job in load_manifest(manifest)) == sorted(job_ids)
 
 
 def test_load_missing_returns_empty(tmp_path):

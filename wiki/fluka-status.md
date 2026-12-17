@@ -25,6 +25,10 @@ backend-specific `extra` payload used to locate the job's output later
 jobs exist and where to look for them; if it's missing or empty,
 `fluka-status` reports that no jobs were found.
 
+Writers use `flock` on `.fluka_manifest.json.lock` and replace the JSON
+atomically. Leave the lock file in place, even when it is empty. On shared
+storage, the filesystem must support locking across submission hosts.
+
 ## The five states
 
 | State | Meaning |
