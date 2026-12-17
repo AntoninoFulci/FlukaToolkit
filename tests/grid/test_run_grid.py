@@ -44,16 +44,14 @@ def test_dry_run_passes_dry_flag_and_skips_confirm(tmp_path):
     cfg_path = make_project(tmp_path)
     with (
         patch("fluka.grid.backends.queue_adapter.submit_run", return_value="[dry run]") as m,
-        patch("subprocess.run") as mock_sub,
+        patch.object(run_grid, "_set_ts_slots") as set_slots,
     ):
         run_main([str(cfg_path), "--dry-run"])
     # 2 combos × 2 runs = 4 submissions, all dry
     assert m.call_count == 4
     assert all(c.kwargs["dry_run"] is True for c in m.call_args_list)
     # ts slot-setting (`ts -S`) must NOT run in dry-run mode
-    assert not any(
-        call.args and call.args[0][:2] == ["ts", "-S"] for call in mock_sub.call_args_list
-    )
+    set_slots.assert_not_called()
 
 
 def test_submits_correct_number_of_jobs(tmp_path):
@@ -72,11 +70,12 @@ def test_ts_slots_set_before_submit(tmp_path):
     cfg_path = make_project(tmp_path, backend="ts")
     with (
         patch("builtins.input", return_value="yes"),
+        patch("fluka.queue.backends.ts.task_spooler_command", return_value="tsp"),
         patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="")) as mock_sub,
         patch("fluka.grid.backends.queue_adapter.submit_run", return_value="job"),
     ):
         run_main([str(cfg_path)])
-    assert any(call.args and call.args[0][:2] == ["ts", "-S"] for call in mock_sub.call_args_list)
+    assert mock_sub.call_args.args[0] == ["tsp", "-S", "4"]
 
 
 def test_run_config_validates_execution_before_any_side_effect(tmp_path, monkeypatch):
@@ -176,6 +175,67 @@ def test_reset_aborts_on_no(tmp_path, monkeypatch, capsys):
 
     assert marker.exists()
     assert "Aborted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        ({"beame": [1, 1]}, FileExistsError),
+        ({"beame": [1, "/../../outside"]}, ValueError),
+        ({"beame": [r"\..\outside"]}, ValueError),
+        ({"beame": []}, ValueError),
+    ],
+)
+def test_reset_preflights_every_combo_before_deletion(tmp_path, params, error):
+    config = run_grid.load_config(run_grid.resolve(make_project(tmp_path, params=params), "grid"))
+    config.output_dir.mkdir()
+    marker = config.output_dir / "keep.txt"
+    marker.write_text("keep")
+    with patch("builtins.input") as prompt, pytest.raises(error):
+        run_grid.run_config(config, reset=True)
+    prompt.assert_not_called()
+    assert marker.read_text() == "keep"
+
+
+def test_reset_refuses_output_containing_template(tmp_path):
+    config = run_grid.load_config(run_grid.resolve(make_project(tmp_path), "grid"))
+    config.output_dir = tmp_path
+    with patch("builtins.input") as prompt, pytest.raises(ValueError, match="input"):
+        run_grid.run_config(config, reset=True)
+    prompt.assert_not_called()
+    assert config.fluka.input.exists()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_preflight_refuses_symlinked_combo_before_first_run(tmp_path, reset):
+    config = run_grid.load_config(run_grid.resolve(make_project(tmp_path), "grid"))
+    config.output_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = config.output_dir / "beame0.1_matGALLIUM"
+    link.symlink_to(outside, target_is_directory=True)
+    with patch("builtins.input") as prompt, pytest.raises(ValueError, match="symlink"):
+        run_grid.run_config(config, reset=reset)
+    prompt.assert_not_called()
+    assert list(outside.iterdir()) == []
+    assert list(config.output_dir.iterdir()) == [link]
+
+
+def test_grid_scans_old_inputs_once_and_shares_allocated_seeds(tmp_path):
+    from fluka.grid import seeds
+
+    config = run_grid.load_config(run_grid.resolve(make_project(tmp_path), "grid"))
+    existing = config.output_dir / "old" / "run_0001" / "simulation_0001.inp"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("RANDOMIZ 1. 10.\n")
+    with (
+        patch.object(seeds, "parse_randomiz", wraps=seeds.parse_randomiz) as parse,
+        patch("fluka.queue.core.fluka.random.randint", side_effect=[10, 11, 12, 11, 13, 14]),
+        patch.object(run_grid.queue_adapter, "submit_run", return_value="[dry run]"),
+    ):
+        run_grid.run_config(config, dry_run=True)
+    parse.assert_called_once_with(existing)
+    assert scan_used_seeds(config.output_dir) == {10, 11, 12, 13, 14}
 
 
 def test_check_seeds_reports_duplicates(tmp_path, monkeypatch, capsys):

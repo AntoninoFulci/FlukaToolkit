@@ -213,3 +213,50 @@ def test_generate_input_preserves_randomiz_comment(tmp_path):
     lines = (tmp_path / output).read_text().splitlines()
     assert lines[0] == comment.rstrip()
     assert float(lines[1][20:30]) == 456
+
+
+def test_generate_input_preserves_fixed_fields_and_free_mode(tmp_path):
+    tail = f"{'2.':>10}{'3.':>10}"
+    src = tmp_path / "sim.inp"
+    src.write_text(
+        f"RANDOMIZ          1.       123{tail}\n"
+        "STARTING not a card\n"
+        "FREE\nSTART          10000. 2. 3.\n"
+        f"FIXED\n{'START':<10}{'123.':>10}{tail}\n"
+    )
+    out = generate_input("sim", 1, str(tmp_path), seed=42, nprim=100000000)
+    lines = (tmp_path / out).read_text().splitlines()
+    assert lines[0][20:30].strip() == "42"
+    assert lines[0][30:] == tail
+    assert lines[1] == "STARTING not a card"
+    assert lines[3].split() == ["START", "100000000.", "2.", "3."]
+    assert lines[5][10:20] == "100000000."
+    assert lines[5][20:] == tail
+
+
+def test_generate_input_rejects_fixed_width_overflow_without_writing(tmp_path):
+    src = tmp_path / "sim.inp"
+    original = "RANDOMIZ          1.       123\nSTART\n"
+    src.write_text(original)
+    with pytest.raises(ValueError, match="10-character"):
+        generate_input("sim", 1, str(tmp_path), nprim=1000000000)
+    assert src.read_text() == original
+
+
+def test_preserves_free_commas_comments_and_fixed_randomiz_fields(tmp_path):
+    source = tmp_path / "sim.inp"
+    source.write_text(
+        "FREE\nRANDOMIZ 1. ! old seed\nSTART 100.,2.,3. ! keep\n"
+        "RANDOMIZ, 1., 43., 7.\nSTART, 2., 3.\n"
+        f"FIXED\nRANDOMIZ          1.{'9':>10}1234567890\n"
+    )
+    out = tmp_path / generate_input("sim", 1, str(tmp_path), seed=102, nprim=120)
+    lines = out.read_text().splitlines()
+    assert lines[1] == "RANDOMIZ 1. 102 ! old seed"
+    assert lines[2] == "START 120.,2.,3. ! keep"
+    assert lines[3] == "RANDOMIZ, 1., 102, 7."
+    assert lines[4] == "START, 120., 3."
+    assert lines[6][30:] == "1234567890"
+    for index in (1, 3, 6):
+        source.write_text(lines[index] + "\n")
+        assert parse_randomiz(source) == 102

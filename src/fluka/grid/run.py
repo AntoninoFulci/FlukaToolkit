@@ -8,10 +8,11 @@ from pathlib import Path
 
 from fluka.grid.backends import queue_adapter
 from fluka.grid.backends.queue_adapter import manifest_extra
-from fluka.grid.config import load_config, validate_config
+from fluka.grid.config import Config, load_config, validate_config, validate_grid
 from fluka.grid.grid import combo_name, generate_combinations
-from fluka.grid.seeds import find_duplicate_seeds, next_seed, scan_used_seeds
+from fluka.grid.seeds import find_duplicate_seeds, next_seed, scan_seeds
 from fluka.grid.workspace import create_run_workspace, patch_inp, reseed_inp
+from fluka.queue.backends.ts import set_ts_slots as _set_ts_slots
 from fluka.run.manifest import Job, manifest_path_for, parse_job_id, record_job
 from fluka.run.simconfig import resolve
 
@@ -38,7 +39,7 @@ def _parse_args():
 
     p = argparse.ArgumentParser(
         description="FLUKA grid search launcher: generate input files and submit them "
-        "to the farm via FlukaQueueSub."
+        "to the configured queue."
     )
     p.add_argument("config", type=Path)
     p.add_argument("--reset", action="store_true", help="Delete output dir and start fresh")
@@ -66,7 +67,6 @@ def _print_summary(config, args, rfluka_bin) -> None:
     n_jobs = n_combos * config.grid.runs_per_combo
 
     rows = [["Field", "Value"]]
-    rows.append([f"{C}Config{RE}", f"{M}{args.config}{RE}"])
     rows.append([f"{C}Input{RE}", f"{M}{config.fluka.input}{RE}"])
     rows.append([f"{C}Output dir{RE}", f"{M}{config.output_dir}{RE}"])
     rows.append([f"{C}Backend{RE}", f"{M}{config.execution.backend}{RE}"])
@@ -103,20 +103,56 @@ def _resolve_rfluka(config) -> Path:
     return Path(result.stdout.strip())
 
 
-def _set_ts_slots(max_parallel: int) -> None:
-    """Set the task-spooler slot count (local concurrency) before submitting."""
-    import subprocess
+def _preflight_workspaces(config: Config, combinations: list[dict], *, reset: bool) -> None:
+    output = config.output_dir
+    if reset and (
+        output.is_symlink() or config.fluka.input.resolve().is_relative_to(output.resolve())
+    ):
+        raise ValueError(f"Cannot reset a symlink or a directory containing the input: {output}")
 
-    subprocess.run(["ts", "-S", str(max_parallel)], check=False)
+    planned: set[Path] = set()
+    for params in combinations:
+        combo = output / combo_name(params)
+        if combo.is_symlink():
+            raise ValueError(f"Grid combination cannot be a symlink: {combo}")
+        if combo in planned:
+            raise FileExistsError(f"Run workspace is repeated: {combo}")
+        planned.add(combo)
+        if reset or not combo.exists():
+            continue
+        if not combo.is_dir():
+            raise FileExistsError(f"Grid combination is not a directory: {combo}")
+        for index in range(1, config.grid.runs_per_combo + 1):
+            run_dir = combo / f"run_{index:04d}"
+            if run_dir.exists() or run_dir.is_symlink():
+                raise FileExistsError(f"Run workspace already exists: {run_dir}")
 
 
-def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailure, ...]:
+def _prepare_seeds(output_dir: Path) -> set[int]:
+    """Repair existing duplicates once. Each next_seed call reserves its result."""
+    used, duplicates = scan_seeds(output_dir)
+    for seed, files in sorted(duplicates.items()):
+        shared = ", ".join(f"{f.parent.parent.name}/{f.parent.name}" for f in files)
+        print(f"[seed] duplicate seed {seed} found in: {shared}")
+        for path in files[1:]:
+            new = next_seed(used)
+            reseed_inp(path, new)
+            print(
+                f"[seed]   {path.parent.parent.name}/{path.parent.name}: reseeded {seed} -> {new}"
+            )
+    return used
+
+
+def _submit_combo(
+    params, config, rfluka_bin, args, *, used: set[int] | None = None
+) -> tuple[GridSubmissionFailure, ...]:
     name = combo_name(params)
     n_runs = config.grid.runs_per_combo
     failures: list[GridSubmissionFailure] = []
 
-    # Phase 1: prepare every run (dir + patched .inp + unique seed)
-    used = scan_used_seeds(config.output_dir)
+    # Prepare the entire combination before sending its first job.
+    if used is None:
+        used = _prepare_seeds(config.output_dir)
     prepared = []  # (run_idx, run_name, run_dir, inp_path)
     for i in range(1, n_runs + 1):
         run_name = f"run_{i:04d}"
@@ -126,23 +162,6 @@ def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailu
         patch_inp(config.fluka.input, inp_path, params, seed, config.fluka.primaries)
         prepared.append((i, run_name, run_dir, inp_path))
 
-    # Phase 2: repair any duplicate seeds in place (do NOT abort) and continue
-    dups = find_duplicate_seeds(config.output_dir)
-    if dups:
-        used = scan_used_seeds(config.output_dir)
-        current = {ip for (_, _, _, ip) in prepared}
-        for seed, files in sorted(dups.items()):
-            shared = ", ".join(f"{f.parent.parent.name}/{f.parent.name}" for f in files)
-            print(f"[seed] duplicate seed {seed} found in: {shared}")
-            # keep one file (prefer one outside this combo, likely already submitted);
-            # regenerate the rest with fresh unique seeds, then keep going
-            ordered = sorted(files, key=lambda f: f in current)
-            for f in ordered[1:]:
-                new = next_seed(used)
-                reseed_inp(f, new)
-                print(f"[seed]   {f.parent.parent.name}/{f.parent.name}: reseeded {seed} -> {new}")
-
-    # Phase 3: submit every run via FlukaQueueSub (submit-only; no monitoring here)
     submitted = 0
     for i, run_name, run_dir, inp_path in prepared:
         try:
@@ -182,11 +201,8 @@ def _submit_combo(params, config, rfluka_bin, args) -> tuple[GridSubmissionFailu
                 failure = RuntimeError(f"submitted but manifest recording failed: {error}")
                 failures.append(GridSubmissionFailure(name, i, run_name, failure))
 
-    print(
-        f"Submitted {name}: {submitted}/{n_runs} runs via {config.execution.backend}. "
-        f"Monitoring, post-processing and analysis are handled by FlukaQueueSub / "
-        f"FlukaIsotopeAnalysis."
-    )
+    action = "Prepared" if args.dry_run else "Submitted"
+    print(f"{action} {name}: {submitted}/{n_runs} runs via {config.execution.backend}.")
     return tuple(failures)
 
 
@@ -197,42 +213,36 @@ def run_config(config, *, dry_run: bool = False, reset: bool = False) -> None:
     that already have a `Config` object and don't want to go through argv.
     """
     queue_adapter.validate_execution_config(config, dry_run=dry_run)
+    validate_grid(config)
+    combinations = generate_combinations(config.grid.parameters)
+    _preflight_workspaces(config, combinations, reset=reset)
 
     from types import SimpleNamespace
 
-    args = SimpleNamespace(dry_run=dry_run, reset=reset, config=config.fluka.input)
-
-    if reset:
-        import shutil
-
-        if config.output_dir.exists():
-            confirm = input(f"Delete {config.output_dir} and all contents? [yes/N] ")
-            if confirm.strip().lower() not in ("yes", "y"):
-                print("Aborted.")
-                sys.exit(0)
-            shutil.rmtree(config.output_dir)
-            print(f"Deleted {config.output_dir}")
-
-    combinations = generate_combinations(config.grid.parameters)
-    planned = set()
-    for params in combinations:
-        for index in range(1, config.grid.runs_per_combo + 1):
-            run_dir = config.output_dir / combo_name(params) / f"run_{index:04d}"
-            if run_dir.exists() or run_dir in planned:
-                raise FileExistsError(f"Run workspace already exists or is repeated: {run_dir}")
-            planned.add(run_dir)
-
-    config.output_dir.mkdir(parents=True, exist_ok=True)
+    args = SimpleNamespace(dry_run=dry_run)
 
     rfluka_bin = _resolve_rfluka(config)
     _print_summary(config, args, rfluka_bin)
+
+    if reset and config.output_dir.exists():
+        import shutil
+
+        confirm = input(f"Delete {config.output_dir} and all contents? [yes/N] ")
+        if confirm.strip().lower() not in ("yes", "y"):
+            print("Aborted.")
+            sys.exit(0)
+        shutil.rmtree(config.output_dir)
+        print(f"Deleted {config.output_dir}")
+
+    config.output_dir.mkdir(parents=True, exist_ok=True)
 
     if config.execution.backend == "ts" and not dry_run:
         _set_ts_slots(config.execution.max_parallel)
 
     failures: list[GridSubmissionFailure] = []
+    used = _prepare_seeds(config.output_dir)
     for params in combinations:
-        failures.extend(_submit_combo(params, config, rfluka_bin, args))
+        failures.extend(_submit_combo(params, config, rfluka_bin, args, used=used))
 
     if failures:
         raise GridSubmissionBatchError(tuple(failures))

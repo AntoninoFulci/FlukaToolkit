@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# FlukaQueueSub (installed via submodule, editable)
 from fluka.queue.backends.base import JobInfo, QueueBackend
 from fluka.queue.backends.registry import BACKEND_TYPES
 from fluka.queue.core.config import SubmissionConfig
@@ -92,7 +91,7 @@ def submit_run(
     fluka_bin: str,
     dry_run: bool,
 ) -> str:
-    """Submit one run via a FlukaQueueSub backend. Returns the job-id string."""
+    """Submit one run via the configured backend. Returns the job-id string."""
     backend, submission = _validated_backend_config(backend_name, config, dry_run)
 
     # TSBackend emits a command-local `cd` for absolute input paths.

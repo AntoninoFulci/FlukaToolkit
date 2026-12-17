@@ -1,4 +1,3 @@
-import os
 import random
 import re
 import subprocess
@@ -9,25 +8,90 @@ class FlukaNotFoundError(RuntimeError):
     """Raised when the FLUKA installation cannot be resolved."""
 
 
-def parse_randomiz(inp_path: Path) -> int | None:
-    """Return the RANDOMIZ seed (WHAT(2)) from a FLUKA input, or None.
+_CARD = re.compile(r"^(FREE|FIXED|RANDOMIZ|START)(?=[\s,]|$)")
+_SEPARATOR = re.compile(r"([ \t]*,[ \t]*|[ \t]+)")
 
-    Tolerant of fixed- and free-format spacing. The seed is the second
-    numeric token on the RANDOMIZ line.
-    """
+
+def _is_free(body: str, card: str, free: bool) -> bool:
+    # Compact cards also occur in templates without an explicit FREE directive.
+    return free or body[:10].strip() != card or "," in body[:20]
+
+
+def parse_randomiz(inp_path: Path) -> int | None:
+    """Return RANDOMIZ WHAT(2) without including comments or adjacent fields."""
+    free = False
     try:
-        lines = Path(inp_path).read_text().splitlines()
-    except OSError:
+        with Path(inp_path).open() as stream:
+            for line in stream:
+                match = _CARD.match(line)
+                if not match:
+                    continue
+                card = match[1]
+                if card in {"FREE", "FIXED"}:
+                    free = card == "FREE"
+                elif card == "RANDOMIZ":
+                    body = line.partition("!")[0].rstrip()
+                    if _is_free(body, card, free):
+                        fields = _SEPARATOR.split(body, maxsplit=3)
+                        if len(fields) < 5:
+                            return None
+                        value = fields[4]
+                    else:
+                        value = body[20:30]
+                    return int(float(value.upper().replace("D", "E")))
+    except (OSError, ValueError, OverflowError):
         return None
-    for line in lines:
-        if not re.match(r"^RANDOMIZ\s", line):
-            continue
-        rest = line.split("RANDOMIZ", 1)[1]
-        numbers = re.findall(r"[-+]?\d*\.?\d+", rest)
-        if len(numbers) < 2:
-            return None
-        return int(float(numbers[1]))
     return None
+
+
+def _patch_free(body: str, values: tuple[str, ...]) -> str:
+    fields = _SEPARATOR.split(body, maxsplit=len(values) + 1)
+    for i, value in enumerate(values, start=1):
+        if len(fields) <= 2 * i:
+            fields.extend((" ", value))
+        else:
+            fields[2 * i] = value
+    return "".join(fields)
+
+
+def patch_cards(text: str, seed: int, primaries: int | None, *, source: Path | None = None) -> str:
+    """Patch cards in either format. Supplying a source path requires a complete template."""
+    lines = text.splitlines(keepends=True)
+    found = set()
+    free = False
+    for i, line in enumerate(lines):
+        match = _CARD.match(line)
+        if not match:
+            continue
+        card = match[1]
+        found.add(card)
+        if card in {"FREE", "FIXED"}:
+            free = card == "FREE"
+            continue
+        if card == "START" and primaries is None:
+            continue
+        body = line.partition("!")[0].rstrip()
+        suffix = line[len(body) :]
+        if _is_free(body, card, free):
+            values = ("1.", str(seed)) if card == "RANDOMIZ" else (f"{primaries}.",)
+            patched = _patch_free(body, values)
+        elif card == "RANDOMIZ":
+            patched = f"RANDOMIZ          1.{seed:>10d}{body[30:]}"
+        else:
+            value = f"{primaries}."
+            if len(value) > 10:
+                raise ValueError("START primaries must fit in a 10-character FLUKA field")
+            if len(value) < 10 and body[10:20].endswith(".0"):
+                value += "0"
+            patched = f"{'START':<10}{value:>10}{body[20:]}"
+        lines[i] = patched + suffix
+
+    if source is not None:
+        if "RANDOMIZ" not in found:
+            raise ValueError(f"No RANDOMIZ card found in {source!r}")
+        if primaries is not None and "START" not in found:
+            raise ValueError(f"No START card found in {source!r}")
+    return "".join(lines)
 
 
 def allocate_seed(used: set[int]) -> int:
@@ -81,28 +145,9 @@ def generate_input(
 ) -> str:
     if seed is None:
         seed = random.randint(1, int(9e7))
-    new_randomiz = f"RANDOMIZ          1.{seed:>10d}\n"
-
-    src = os.path.join(work_dir, f"{base_name}.inp")
-    with open(src, "r+") as f:
-        data = f.readlines()
-        for i, line in enumerate(data):
-            if re.match(r"^RANDOMIZ\s", line):
-                data[i] = new_randomiz
-                break
-        else:
-            raise ValueError(f"No RANDOMIZ card found in {src!r}")
-        if nprim is not None:
-            for i, line in enumerate(data):
-                if line.startswith("START"):
-                    data[i] = f"START   {nprim:>10d}.0\n"
-                    break
-            else:
-                raise ValueError(f"No START card found in {src!r}")
-        f.seek(0)
-        f.writelines(data)
-        f.truncate()
-
+    src = Path(work_dir) / f"{base_name}.inp"
+    patched = patch_cards(src.read_text(), seed, nprim, source=src)
     filename = f"{base_name}_{iteration:04d}.inp"
-    os.rename(src, os.path.join(work_dir, filename))
+    src.write_text(patched)
+    src.rename(src.with_name(filename))
     return filename

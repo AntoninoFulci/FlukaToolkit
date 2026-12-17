@@ -5,7 +5,12 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fluka.queue.backends.base import SCHEDULER_RESOURCE_KEYS
+from fluka.queue.backends.base import (
+    SCHEDULER_RESOURCE_KEYS,
+    validate_positive_int,
+    validate_safe_text,
+)
+from fluka.queue.core.fluka import patch_cards
 
 
 @dataclass
@@ -53,6 +58,9 @@ class Config:
 
 
 def load_config(view: dict) -> Config:
+    for key in ("input", "output", "parameters", "runs_per_combo"):
+        if view.get(key) is None:
+            raise ValueError(f"Missing required grid field: {key}")
     inp = Path(view["input"])  # already resolved by simconfig.resolve
     return Config(
         fluka=FlukaConfig(
@@ -68,7 +76,7 @@ def load_config(view: dict) -> Config:
             runs_per_combo=view["runs_per_combo"],
         ),
         execution=ExecutionConfig(
-            max_parallel=int(view.get("max_parallel", 1)),
+            max_parallel=view.get("max_parallel", 1),
             backend=view.get("backend", "ts"),
             queue=view.get("queue"),
             mem=view.get("mem", "1500"),
@@ -89,20 +97,35 @@ def load_config(view: dict) -> Config:
     )
 
 
+def validate_grid(config: Config) -> None:
+    """Validate the grid shape before expanding it or modifying any output."""
+    validate_positive_int("grid", "runs_per_combo", config.grid.runs_per_combo)
+    validate_positive_int("grid", "max_parallel", config.execution.max_parallel)
+    if config.fluka.primaries is not None:
+        validate_positive_int("grid", "primaries", config.fluka.primaries)
+
+    params = config.grid.parameters
+    if not isinstance(params, dict) or not params:
+        raise ValueError("grid.parameters must be a non-empty mapping")
+    for key, values in params.items():
+        validate_safe_text("grid", "parameters key", key)
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"grid.parameters.{key} must be a non-empty list")
+        for value in values:
+            if not isinstance(value, (int, float)):
+                validate_safe_text("grid", f"parameters.{key}", value)
+
+
 def validate_config(config: Config) -> None:
+    validate_grid(config)
     inp_text = config.fluka.input.read_text()
     for param in config.grid.parameters:
-        if not re.search(rf"^#define\s+{re.escape(param)}\s", inp_text, re.MULTILINE):
+        if not re.search(rf"^#define[ \t]+{re.escape(param)}[ \t]+\S", inp_text, re.MULTILINE):
             raise ValueError(
                 f"Parameter '{param}' not found as '#define {param}' in {config.fluka.input}"
             )
 
-    if not re.search(r"^RANDOMIZ\s", inp_text, re.MULTILINE):
-        raise ValueError(f"Missing RANDOMIZ card in {config.fluka.input}")
-    if config.fluka.primaries is not None and not re.search(r"^START\s", inp_text, re.MULTILINE):
-        raise ValueError(
-            f"Missing START card in {config.fluka.input}; required to override primaries"
-        )
+    patch_cards(inp_text, 1, config.fluka.primaries, source=config.fluka.input)
 
     if config.fluka.rfluka_path is None:
         try:
@@ -118,7 +141,10 @@ def validate_config(config: Config) -> None:
             ) from exc
 
     valid_backends = {"ts", "slurm", "lsf", "condor"}
-    if config.execution.backend not in valid_backends:
+    if (
+        not isinstance(config.execution.backend, str)
+        or config.execution.backend not in valid_backends
+    ):
         raise ValueError(
             f"Unknown execution.backend {config.execution.backend!r}. "
             f"Valid: {sorted(valid_backends)}"

@@ -104,6 +104,36 @@ def test_validate_config_passes(tmp_path):
         validate_config(cfg)  # should not raise
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("parameters", {}),
+        ("parameters", ["beame"]),
+        ("parameters", {"beame": "abc"}),
+        ("parameters", {"beame": []}),
+        ("parameters", {"beame": [None]}),
+        ("parameters", {"beame": [["a", "b"]]}),
+        ("parameters", {"beame": ["1\nSTOP"]}),
+        ("runs_per_combo", 0),
+        ("runs_per_combo", True),
+        ("runs_per_combo", 2.5),
+        ("max_parallel", -1),
+        ("max_parallel", True),
+        ("max_parallel", 1.5),
+        ("primaries", 0),
+        ("primaries", True),
+        ("primaries", "500"),
+    ],
+)
+def test_validate_grid_rejects_malformed_values(tmp_path, field, value):
+    (tmp_path / "example.inp").write_text(MINIMAL_INP)
+    cfg = load_config(
+        resolve(_write_sim(tmp_path, general={"rfluka_path": "/fake/bin"}), "grid") | {field: value}
+    )
+    with pytest.raises(ValueError, match=field):
+        validate_config(cfg)
+
+
 def test_validate_config_missing_define(tmp_path):
     inp = tmp_path / "example.inp"
     inp.write_text("#define mat GALLIUM\nSTOP\n")  # missing beame
@@ -229,3 +259,10 @@ def test_unknown_backend_rejected(tmp_path):
     cfg = load_config(resolve(p, "grid"))
     with pytest.raises(ValueError, match="backend"):
         validate_config(cfg)
+
+
+def test_validate_rejects_fixed_width_overflow_before_launch(tmp_path):
+    (tmp_path / "example.inp").write_text("#define beame 1\nRANDOMIZ 1. 2.\nSTART\n")
+    sim = _write_sim(tmp_path, general={"primaries": 1000000000})
+    with pytest.raises(ValueError, match="10-character"):
+        validate_config(load_config(resolve(sim, "grid")))

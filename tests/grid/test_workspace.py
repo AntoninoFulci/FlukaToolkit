@@ -122,3 +122,20 @@ def test_patch_primaries_honors_free_and_fixed_mode_changes(tmp_path):
     assert lines[1].split() == ["START", "100.", "2.", "3."]
     assert lines[3][10:20].strip() == "100."
     assert lines[3][20:30].strip() == "2."
+
+
+def test_workspace_refuses_symlinked_combo(tmp_path):
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (tmp_path / "combo").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        create_run_workspace(tmp_path, "combo", 1)
+    assert not list(outside.iterdir())
+
+
+def test_define_replacement_preserves_literal_backslashes_and_comments(tmp_path):
+    template = tmp_path / "template.inp"
+    template.write_text("#define label before ! keep\n#define other value\n")
+    output = tmp_path / "output.inp"
+    patch_inp(template, output, {"label": r"part\1"}, seed=1)
+    assert output.read_text() == "#define label part\\1 ! keep\n#define other value\n"

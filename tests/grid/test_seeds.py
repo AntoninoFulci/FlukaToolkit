@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from fluka.grid.seeds import find_duplicate_seeds, next_seed, scan_used_seeds
 
 
@@ -41,3 +43,15 @@ def test_find_duplicate_seeds_ignores_non_generated_inp(tmp_path):
     _write_inp(tmp_path / "c1" / "run_0001" / "simulation_0001.inp", 555)
     _write_inp(tmp_path / "c1" / "run_0001" / "copy.inp", 555)
     assert find_duplicate_seeds(tmp_path) == {}
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_seed_scan_never_follows_symlinks_into_other_projects(tmp_path, level):
+    output = tmp_path / "out"
+    path = Path("combo") / "run_0001" / "simulation_0001.inp"
+    outside = tmp_path / "other" / path
+    _write_inp(outside, 555)
+    link = output.joinpath(*path.parts[: level + 1])
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside.parents[1 - level] if level < 2 else outside)
+    assert scan_used_seeds(output) == set()
