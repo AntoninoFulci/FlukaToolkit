@@ -137,6 +137,12 @@ Use the functions defined in `src/fluka/root_output/src/FluLib.cpp` (or
 routines. See `src/fluka/root_output/routines/usrini.f` and
 `src/fluka/root_output/routines/usrout.f` for guidance.
 
+The Python launcher passes object names to Make. Use `.f` routine
+basenames and a `name` made of letters, digits, underscores, dots or hyphens,
+starting with a letter, digit or underscore. Parent directories can contain
+spaces. The launcher replaces the configured executable only after the new
+binary has been built and staged successfully.
+
 ## Building via `make`
 
 `src/fluka/root_output/Makefile` selects the source file through `USE_RNTUPLE`

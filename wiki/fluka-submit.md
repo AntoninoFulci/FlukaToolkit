@@ -39,7 +39,7 @@ resolves its view as `general` → `submit`: `backend`/`input`/`output`/
 
 | backend | notes |
 |---------|-------|
-| `ts` (default) | Task-Spooler; no extra options beyond the common ones. |
+| `ts` | Task Spooler. Optional `max_parallel` sets the local slot count once before submission. |
 | `slurm` | Uses `queue`/`mem`/`ntasks`/`nodes`/`time`/`gres`. |
 | `lsf` | Uses `queue`/`mem`/`ntasks`/`time`. |
 | `condor` | Uses `queue`/`mem`/`ncpu`/`disk`/`time` (`+MaxRuntime`), plus `transfer-files`/`output`/`error`/`log`. |
@@ -97,8 +97,10 @@ the primary count with `general.primaries`.
 
 ## What it produces
 
-Jobs are written under the output directory (default: the input name
-without `.inp`):
+Standalone jobs use the configured output directory or the input stem next to
+the simulation YAML. An existing directory is kept intact. The launcher
+adds a numeric suffix and logs the actual path. Pass that path to
+`fluka-status` to inspect the new jobs, for example `fluka-status sim_1/`.
 
 ```text
 sim/
@@ -120,12 +122,22 @@ fails. Each failed job is reported with its iteration and scheduler error; succe
 submissions remain successful. After all jobs have been attempted, any failure makes
 the command exit non-zero.
 
+Folder and benchmark launches count invalid configurations as failures
+and still attempt valid configurations. An explicit `rfluka_path` selects
+the FLUKA binary directory without running `fluka-config`.
+
 ## Collecting results
 
 Once jobs finish, `fluka-run analyze` (or `fluka.queue.collect_results`
 directly) gathers each job's `.root` files into a `root_files/` directory
 per parent run, printing a table of the planned moves and asking for
 confirmation.
+
+Collect after jobs finish. Collection rejects symlinked jobs, result files and
+destinations, and checks file identities again before removing sources.
+Slurm transfers ROOT files, merged `.rnc` files and numeric unit files such
+as `sim001_fort.21` before publishing success. A transfer failure marks the job
+as failed.
 
 Collection scans destinations before moving anything. Duplicate filenames from
 different jobs, or files already present under `root_files/`, are reported as
@@ -146,8 +158,8 @@ they can be identified safely. Jobs with no `.root` file are flagged.
 
 Seed uniqueness is enforced at two points:
 
-- **During launch** — a unique seed is allocated per job (including across
-  re-launches into the same output directory), then the generated inputs are
+- **During launch** — a unique seed is allocated per job (within a single output
+  directory), then the generated inputs are
   re-scanned on disk and submission **aborts before sending anything** if any
   duplicate is found.
 - **After launch** — `fluka.queue.check_seeds` audits an existing set of

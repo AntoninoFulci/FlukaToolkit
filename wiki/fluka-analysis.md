@@ -25,12 +25,11 @@ general:
   output: results/          # shared results directory
 
 analysis:
-  run: c1/run_0001          # relative to general.output -> results/c1/run_0001
+  run: irrtime86400_current6240000000000000.0/run_0001
   units: [21, 22]
-  volume: 1000               # cm³
+  volume: 785.3981634        # cm³
   isotopes:                  # Z: A
-    31: 70
-    30: 69
+    29: 61
   output: isotopes.xlsx
 ```
 
@@ -41,15 +40,21 @@ Field reference (`fluka.isotope_inventory.config.AnalysisConfig`):
 | `general` | `output` | yes | Shared results directory; `analysis.run` is resolved relative to it. |
 | `analysis` | `run` | yes | Run subdirectory, relative to `general.output` (e.g. `c1/run_0001` → `results/c1/run_0001`). Must exist. |
 | `analysis` | `units` | yes | List of FLUKA RESNUCLEi unit numbers to read (e.g. `[21, 22, 23]`). |
-| `analysis` | `volume` | yes | Scoring volume in cm³, used to convert to activity/mass. |
+| `analysis` | `volume` | yes | Positive, finite volume in cm³ for the Bq/cm³ column. |
 | `analysis` | `isotopes` | yes | Map of atomic number `Z` to mass number(s) `A` to report — either a single `A` (`31: 70`) or a list of masses for the same `Z` (`31: [69, 70]`). |
 | `analysis` | `executable` | no (default `usrsuw`) | FLUKA merge tool used to convert raw units into `.rnc` files. |
 | `analysis` | `output` | no (default `isotopes.xlsx`) | Excel filename written into the run directory. |
 
-For each `units` entry: an existing `*<unit>*.rnc` file is used as-is;
-otherwise the raw `*.<unit>`/`fort.<unit>` files are processed with
-`executable` into `merged_<unit>.rnc`. The output workbook has an
-`Activity` sheet with one row per cooling time.
+Place each cooling time in a separate unit and associate its detector
+using `DCYSCORE`. Analysis reads the first detector per file. A yield in
+nuclei per primary cannot be interpreted as Bq, so analysis rejects files
+without decay scoring.
+
+The reader reuses existing `.rnc` files for each unit. Otherwise it runs
+`usrsuw` in a temporary directory, keeps raw files intact and publishes
+the completed `merged_<unit>.rnc`. Check the merge log in the run
+directory if processing fails. The `Activity` sheet has one row per
+processed unit, sorted by cooling time.
 
 ## Running it
 

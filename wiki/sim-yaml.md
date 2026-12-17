@@ -37,7 +37,7 @@ gone. The `root:` section from the early v2 layout has since been renamed to
 |-----|---------|
 | `input` | FLUKA `.inp` file. One `#define <key>` per grid parameter + `RANDOMIZ`/`START`. |
 | `backend` | `ts` \| `slurm` \| `lsf` \| `condor`. Used by grid + submit. |
-| `output` | Results directory; per-combo run dirs are created under it. |
+| `output` | Results directory. For standalone launches the default is the input stem next to the YAML file. |
 | `primaries` | Optional — overrides the `START` primary count. |
 | `use_dpm` | Optional — `true` → `rfluka -d`; exclusive with `custom_executable`. |
 | `custom_executable` | Optional — path passed as `-e` to `rfluka`. Set automatically by `fluka-run` when a `custom_exe:` section is present — see [fluka-compile](fluka-compile). |
@@ -95,7 +95,7 @@ workbook.
 |-------|---------|
 | `run` | Run subdirectory, relative to `general.output` (e.g. `c1/run_0001` → `results/c1/run_0001`). Must exist. |
 | `units` | List of FLUKA RESNUCLEi unit numbers, e.g. `[21, 22]`. |
-| `volume` | Scoring volume in cm³. |
+| `volume` | Positive finite scoring volume in cm³ for the Bq/cm³ column. |
 | `isotopes` | Map of `Z: A` (or `Z: [A1, A2, ...]` for multiple masses of one element). |
 | `output` | Excel filename (default `isotopes.xlsx`). |
 | `executable` | FLUKA merge tool (default `usrsuw`). |
@@ -130,7 +130,6 @@ grid:
   parameters:               # keys MUST match #define lines in example.inp
     irrtime: [86400, 172800]
     current: [6.24E+15, 6.24E+16]
-    mat: [COPPER, TUNGSTEN]
   runs_per_combo: 2
 
 custom_exe:
@@ -138,12 +137,11 @@ custom_exe:
   # omit routines to use packaged usrini/usrout/mgdraw defaults
 
 analysis:
-  run: c1/run_0001          # -> results/c1/run_0001
+  run: irrtime86400_current6240000000000000.0/run_0001
   units: [21, 22]
-  volume: 1000
+  volume: 785.3981634
   isotopes:
-    31: 70
-    30: 69
+    29: 61
   output: isotopes.xlsx
 ```
 

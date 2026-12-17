@@ -18,10 +18,9 @@ a library (`from fluka.isotope_inventory import analysis`, etc.).
 
 ## One config, many tools
 
-A single `sim.yaml` describes an entire simulation: a shared **`general`**
-section plus one section per tool. Every tool merges `general` with its own
-section — `general` provides the defaults, the tool section overrides — and
-ignores everything else, so the whole run lives in one file:
+Use one `sim.yaml` per simulation. Each tool combines `general` with its
+own section. Grid runs inherit `submit` settings before applying `grid`
+overrides. Paths are relative to the YAML file.
 
 ```yaml
 general:
@@ -47,11 +46,11 @@ custom_exe:                  # fluka-compile reads this (optional section)
   # packaged usrini/usrout/mgdraw defaults are used when routines is omitted
 
 analysis:                    # fluka-analysis reads this
-  run: c1/run_0001            # relative to general.output
+  run: irrtime86400_matCOPPER/run_0001  # relative to general.output
   units: [21, 22]
-  volume: 1000
+  volume: 785.3981634       # cm³
   isotopes:
-    31: 70
+    29: 61                  # Cu-61
   output: isotopes.xlsx
 ```
 
@@ -68,28 +67,22 @@ the full annotated example.
 | `fluka-analysis <cfg>` | Post-process `RESNUCLEi` output → per-isotope activity (Bq) / mass (µg) → Excel | [fluka-analysis](fluka-analysis) |
 | `fluka-compile <cfg>` | Compile a custom FLUKA ROOT-output executable from packaged compiler assets | [fluka-compile](fluka-compile) |
 | `fluka-run <cfg>` | Orchestrate a whole simulation from one file: bare invocation compiles (if `custom_exe:` is set) then grid/submit; `analyze` collects+analyzes | [fluka-run](fluka-run) |
-| `fluka-status <cfg>` | Report per-job state (PENDING/RUNNING/DONE/FAIL), `--watch`, `--collect` | [fluka-status](fluka-status) |
+| `fluka-status <cfg>` | Report PENDING, RUNNING, DONE, FAIL or UNKNOWN. Monitor with `--watch` and analyze with `--collect` | [fluka-status](fluka-status) |
 
 ## Typical flow
 
 ```bash
-# 1. compile (if the config has a custom_exe: section), generate the grid,
-#    and submit it to the farm — all in one call
+# Compile the custom executable if configured, then submit the jobs.
 fluka-run sim.yaml
 
-# ...or drive the same steps by hand:
-fluka-compile sim.yaml              # (once) compile the ROOT-output executable
-fluka-submit --grid sim.yaml        # generate and submit every grid run
-
-# 2. ...wait for the farm jobs to finish (FlukaToolkit does not poll)...
-
-# 3. collect results and run the isotope inventory
-fluka-run analyze sim.yaml          # or: fluka-analysis sim.yaml
+# Wait for every recorded job to succeed, collect ROOT files and analyze one run.
+fluka-status sim.yaml --watch --collect
 ```
 
-> **Async by design:** `fluka-run` is a thin sequencer — it does not track
-> job completion across backends. You wait for the farm, then run the
-> analyze phase yourself.
+Submission returns while jobs run. Use `fluka-status sim.yaml` for one
+snapshot or `fluka-run analyze sim.yaml` after completion. Collection asks
+for confirmation when there are ROOT files to move. The workbook covers
+the directory named by `analysis.run`.
 
 ## Layout
 

@@ -42,7 +42,7 @@ questions, in order:
 
 1. **Live queue query** — is the job still known to the scheduler?
    (`squeue -j` for SLURM, `bjobs` for LSF, `condor_q` for HTCondor, `tsp -s`
-   for Task-Spooler.) If so, the state is `PENDING` or `RUNNING`.
+   or `ts -s` for Task Spooler.) If so, the state is `PENDING` or `RUNNING`.
 2. **Completion sentinel** — if the job is no longer in the queue, each
    backend's job script self-emits a one-line sentinel file after the FLUKA
    run exits:
@@ -78,20 +78,24 @@ fluka-status sim.yaml               # one-shot table of every job's state
 fluka-status sim.yaml --watch 30    # poll every 30s until all jobs are terminal
 fluka-status sim.yaml --collect     # once all jobs are terminal, run collect+analyze
 fluka-status sim.yaml --json        # emit JSON instead of a table
+fluka-status results_1/ --watch     # monitor a specific output directory
 ```
 
-`--watch` with no value (`--watch` alone, no `SEC`) polls every 15 seconds.
+`--watch` polls every 15 seconds by default. Supply a positive integer
+to change the interval. Use `--watch --collect` to wait for completion.
+Alone, `--collect` checks once. A failed job prevents collection, and
+pending, running or unknown jobs leave results untouched.
 
-`<cfg>` is a `sim.yaml` with a top-level `general:` section (it reads
-`general.output` to locate the manifest — no `grid:`/`submit:` fields of
-its own are needed), same as [fluka-grid](fluka-grid).
+Pass a simulation YAML file for the output chosen by `fluka-run`. The
+directory follows `general.output`, then `submit.output`, then `grid.output`
+when grid parameters are active. Standalone submissions without an explicit
+output use the input stem next to the YAML file.
 
-`--watch` (bare, or `--watch SEC`) re-queries and re-prints the table every
-`SEC` seconds (default 15) until every job has reached a terminal state
-(`DONE` or `FAIL`). `--collect`, once every job is terminal, refuses to
-proceed if any job `FAIL`ed, and otherwise runs the same
-collect-then-analyze step as `fluka-run analyze` — i.e. it is the
-wait-then-analyze counterpart to bare `fluka-run`.
+Pass the actual output directory to inspect a particular launch, including
+a suffixed directory such as `results_1/` or a job submitted by the legacy
+CLI. For `--collect`, use a YAML file pointing to that directory. If you
+ran plain `fluka-submit` on a file with different grid and standalone
+settings, omit the grid section in that analysis config.
 
 ## Submission coverage
 

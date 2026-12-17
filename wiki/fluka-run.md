@@ -16,23 +16,6 @@ path; see below for exactly what it does.
 
 ## Bare `fluka-run <cfg>` (compile + grid/submit)
 
-```python
-def launch(sim_path) -> None:
-    sim = Path(sim_path)
-    data = load_sim(sim)
-    exe = None
-    if "custom_exe" in data:
-        recompile = bool((data.get("general") or {}).get("recompile", False))
-        exe = compile_exe(resolve(sim, "custom_exe"), force=recompile)
-    grid = data.get("grid") or {}
-    if grid.get("parameters"):
-        _do_grid(sim, exe)
-    else:
-        _do_submit(sim, exe)
-```
-
-`fluka-run sim.yaml` does the following, in order:
-
 1. **Compile, if `custom_exe:` is present.** If the config has a top-level
    `custom_exe:` section, `fluka-run` compiles it first (equivalent to
    [`fluka-compile sim.yaml`](fluka-compile)), reusing the cached executable
@@ -42,56 +25,37 @@ def launch(sim_path) -> None:
 2. **Grid or submit, based on `grid.parameters`.** If the config has a
    `grid:` section with a non-empty `parameters:` map, `fluka-run` runs the
    grid phase (equivalent to [`fluka-grid sim.yaml`](fluka-grid), which
-   generates the parameter grid **and** submits it). Otherwise it runs the
+   generates the parameter grid **and** submits it). Omit `grid.parameters` to select the
    plain submit phase (equivalent to [`fluka-submit sim.yaml`](fluka-submit)).
    Either way, if a `custom_exe:` section was compiled in step 1, the
    resulting executable path is passed straight through — as
-   `FlukaConfig.custom_executable` for the grid path, or `Namespace.custom_exe`
+   `FlukaConfig.custom_executable` for the grid path, or `SubmissionConfig.custom_exe`
    for the submit path — so the job is launched with `rfluka -e <exe_path>`
    without you having to also set `general.custom_executable` by hand.
 
-So a single `fluka-run sim.yaml` call covers: compile (if needed) → grid
-generation + submission, or plain submission — whichever the config calls
-for.
+An explicitly empty parameter grid is an error. The launcher checks
+the requested grid before sending jobs.
 
-## `analyze` subcommand (collect + analysis)
+## Collect and analyze
 
-```python
-def analyze_phase(sim_path) -> None:
-    sim = Path(sim_path)
-    _run_collect(sim)       # fluka.cli.submit.collect_sim(sim)
-    _run_analysis(sim)      # fluka.cli.analysis.run_sim(sim)
-```
+After the jobs finish, run `fluka-run analyze sim.yaml`. Collection gathers
+`.root` files in `root_files/` under each results parent. It keeps run
+directories, raw units, inputs and status files for analysis. The
+[isotope inventory](fluka-analysis) reads the directory specified by
+`analysis.run`.
 
-`fluka-run analyze sim.yaml` first collects each submitted job's `.root`
-output into a `root_files/` directory (the same behavior as
-`fluka.queue.collect_results`, invoked over the current working directory),
-then runs the isotope inventory over the `analysis:` section of `sim.yaml`
-— equivalent to [`fluka-analysis sim.yaml`](fluka-analysis).
+## Monitor job completion
 
-## Async by design
-
-`fluka-run` does **not** poll job completion across batch backends. After
-`fluka-run sim.yaml`, the jobs are handed off to SLURM/LSF/HTCondor/`ts` and
-run independently on the farm; `fluka-run` returns immediately. `fluka-run`
-itself has no built-in wait loop or status check — for that, use
-[`fluka-status`](fluka-status): it reports each job's state
-(PENDING/RUNNING/DONE/FAIL) and, with `--watch`, polls until every job is
-terminal. `fluka-status --collect` combines the two: wait for all jobs to
-finish, then run the same collect+analyze step as `fluka-run analyze`.
+`fluka-run` returns after submission. [fluka-status](fluka-status) can
+monitor the recorded jobs and start collection once they all succeed.
 
 ```bash
-# 1. compile (if needed), generate the grid (if configured), and submit it
 fluka-run sim.yaml
-
-# 2. wait for the farm jobs to finish
-fluka-status sim.yaml --watch
-
-# 3. collect results and run the isotope inventory
-fluka-run analyze sim.yaml
-# ...or do steps 2+3 together:
-fluka-status sim.yaml --collect
+fluka-status sim.yaml --watch --collect
 ```
+
+Use `--collect` alone for a single status check. See the
+[status page](fluka-status) for output directory selection.
 
 ## Equivalence to standalone commands
 
