@@ -8,7 +8,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from shutil import copytree, ignore_patterns
+from shutil import copyfile, copytree, ignore_patterns
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_COMPILER_ASSETS = (
@@ -38,10 +38,13 @@ def test_wheel_contains_compiler_assets_and_installed_package_finds_them(tmp_pat
     """Catch regressions that omit compiler assets from a built distribution."""
     source_copy = tmp_path / "source"
     copytree(
-        PROJECT_ROOT,
-        source_copy,
-        ignore=ignore_patterns(".git", ".worktrees", "build", "dist", "*.egg-info", "__pycache__"),
+        PROJECT_ROOT / "src",
+        source_copy / "src",
+        ignore=ignore_patterns("*.egg-info", "__pycache__"),
     )
+    for name in ("pyproject.toml", "README.md"):
+        copyfile(PROJECT_ROOT / name, source_copy / name)
+    (source_copy / "src/fluka/root_output/dump.root").touch()
     subprocess.run(
         [
             sys.executable,
@@ -59,6 +62,7 @@ def test_wheel_contains_compiler_assets_and_installed_package_finds_them(tmp_pat
 
     with zipfile.ZipFile(wheel) as archive:
         packaged_files = set(archive.namelist())
+        assert "fluka/root_output/dump.root" not in packaged_files
         assert {
             f"fluka/root_output/{asset}" for asset in REQUIRED_COMPILER_ASSETS
         } <= packaged_files

@@ -112,16 +112,29 @@ src/
     grid/                # parameter-grid generation + seeding
     queue/               # batch submission backends + result collection
     isotope_inventory/   # RESNUCLEi → isotope activity/mass → Excel
-    cli/                 # console-script entrypoints
+    cli/                 # command-line entrypoints
     run/                 # sim.yaml loader + fluka-run orchestrator
     root_output/         # compiler assets packaged with fluka-compile
+tests/                   # mirrors src/fluka, plus the wheel installation test
+examples/
+  smoke/                 # two short local runs without compilation
+  simple/                # parameter grid with custom ROOT output
+wiki/                    # editable sources for the project wiki
+scripts/                 # wiki synchronization
 ```
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest                 # runs the merged grid + queue + isotope_inventory + run suites
+ruff check src tests
+ruff format --check src tests
+mypy
+pytest
+python -m build
 ```
+
+Tests in `tests/root_output/` exercise both ROOT formats when `root-config`
+and a C++ compiler are available. Run `pytest -rs` to see skipped checks.
 
 The `htcondor` Python bindings are an optional extra: `pip install -e ".[htcondor]"`.

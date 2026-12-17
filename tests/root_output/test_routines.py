@@ -1,4 +1,3 @@
-# tests/run/test_root_routines_present.py
 from importlib.resources import files
 
 

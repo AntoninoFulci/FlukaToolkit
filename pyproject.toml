@@ -47,7 +47,7 @@ where = ["src"]
 include = ["fluka*"]
 
 [tool.setuptools.package-data]
-fluka = ["root_output/**"]
+"fluka.root_output" = ["Makefile", "routines/*.f", "src/*.cpp", "scripts/*.sh", "assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -62,12 +62,7 @@ select = ["E4", "E7", "E9", "F", "I", "UP"]
 
 [tool.mypy]
 python_version = "3.10"
-files = [
-    "src/fluka/queue",
-    "src/fluka/run",
-    "src/fluka/cli",
-    "src/fluka/isotope_inventory",
-]
+files = ["src/fluka"]
 ignore_missing_imports = true
 no_site_packages = true
 check_untyped_defs = true
