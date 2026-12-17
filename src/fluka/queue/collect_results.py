@@ -3,7 +3,10 @@
 
 import os
 import shutil
+import stat
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,7 +21,12 @@ class FileMove:
     job_dir: Path
     source: Path
     dest: Path
-    size: int
+    job_stat: os.stat_result
+    source_stat: os.stat_result
+
+    @property
+    def size(self) -> int:
+        return self.source_stat.st_size
 
 
 @dataclass
@@ -40,30 +48,51 @@ class MovePlan:
     moves: list[FileMove] = field(default_factory=list)
     empty_jobs: list[EmptyJob] = field(default_factory=list)
     collisions: list[CollectionCollision] = field(default_factory=list)
+    unsafe_paths: list[Path] = field(default_factory=list)
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.collisions or self.unsafe_paths)
 
 
 def scan_all(cwd: Path) -> MovePlan:
     plan = MovePlan()
-    parents = [cwd, *sorted(p for p in cwd.iterdir() if p.is_dir())]
+    if cwd.is_symlink():
+        plan.unsafe_paths.append(cwd)
+        return plan
+    parents = [cwd, *sorted(p for p in cwd.iterdir() if not p.is_symlink() and p.is_dir())]
     for parent_dir in parents:
         root_files_dir = parent_dir / "root_files"
-        job_dirs = sorted(
-            p for p in parent_dir.iterdir() if p.is_dir() and p.name.startswith(("job_", "run_"))
-        )
+        if root_files_dir.is_symlink():
+            plan.unsafe_paths.append(root_files_dir)
+            continue
+        job_dirs = sorted(p for p in parent_dir.iterdir() if p.name.startswith(("job_", "run_")))
         parent_moves: list[FileMove] = []
+        unsafe: list[Path] = []
         for job_dir in job_dirs:
-            root_files = list(job_dir.glob("*.root"))
+            job_info = job_dir.lstat()
+            if stat.S_ISLNK(job_info.st_mode):
+                unsafe.append(job_dir)
+                continue
+            if not stat.S_ISDIR(job_info.st_mode):
+                continue
+            root_files = sorted(job_dir.glob("*.root"))
             if not root_files:
                 plan.empty_jobs.append(EmptyJob(parent_dir=parent_dir, job_dir=job_dir))
                 continue
             for f in root_files:
+                info = f.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    unsafe.append(f)
+                    continue
                 parent_moves.append(
                     FileMove(
                         parent_dir=parent_dir,
                         job_dir=job_dir,
                         source=f,
                         dest=root_files_dir / f.name,
-                        size=f.stat().st_size,
+                        job_stat=job_info,
+                        source_stat=info,
                     )
                 )
 
@@ -76,14 +105,14 @@ def scan_all(cwd: Path) -> MovePlan:
                 parent_dir=parent_dir,
                 dest=dest,
                 sources=[move.source for move in moves],
-                destination_exists=dest.exists(),
+                destination_exists=os.path.lexists(dest),
             )
             for dest, moves in sorted(by_dest.items())
-            if len(moves) > 1 or dest.exists()
+            if len(moves) > 1 or os.path.lexists(dest)
         ]
-        if parent_collisions:
-            plan.collisions.extend(parent_collisions)
-        else:
+        plan.unsafe_paths.extend(unsafe)
+        plan.collisions.extend(parent_collisions)
+        if not unsafe and not parent_collisions:
             plan.moves.extend(parent_moves)
     return plan
 
@@ -100,6 +129,9 @@ def _format_size(size: int) -> str:
 def display_plan(plan: MovePlan, console: Console | None = None) -> None:
     if console is None:
         console = Console()
+
+    for path in plan.unsafe_paths:
+        console.print(f"[red]ERROR[/red] refusing symlink or non-regular result: {path}")
 
     for collision in plan.collisions:
         sources = ", ".join(str(source) for source in collision.sources)
@@ -159,72 +191,108 @@ def display_plan(plan: MovePlan, console: Console | None = None) -> None:
     )
 
 
+@contextmanager
+def _directory(path: Path) -> Iterator[int]:
+    # Anchor filesystem operations to the opened directory even if its path
+    # is replaced by a symlink between a check and the operation.
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _check_move(move: FileMove, *, linked: bool) -> None:
+    # Confirmation can take time. Neither endpoint may have been redirected
+    # or replaced since the plan was shown.
+    if move.parent_dir.is_symlink() or move.dest.parent.is_symlink():
+        raise OSError(f"refusing symlink in output path: {move.dest.parent}")
+    if not os.path.samestat(move.job_stat, move.job_dir.lstat()):
+        raise OSError(f"job directory changed: {move.job_dir}")
+    if not os.path.samestat(move.source_stat, move.source.lstat()):
+        raise OSError(f"source changed: {move.source}")
+    if linked and not os.path.samestat(move.source_stat, move.dest.lstat()):
+        raise OSError(f"destination changed: {move.dest}")
+
+
+def _remove_link(move: FileMove, path: Path) -> None:
+    with _directory(path.parent) as fd:
+        _check_move(move, linked=True)
+        if not os.path.samestat(move.source_stat, os.lstat(path.name, dir_fd=fd)):
+            raise OSError(f"file changed: {path}")
+        os.unlink(path.name, dir_fd=fd)
+
+
+def _rollback(created: list[FileMove]) -> None:
+    for move in reversed(created):
+        try:
+            # Keep the destination if it may be the only remaining copy.
+            _remove_link(move, move.dest)
+        except OSError as error:
+            print(f"ERROR: cannot roll back {move.dest}: {error}", file=sys.stderr)
+
+
+def _check_job(job: Path, moves: list[FileMove]) -> None:
+    for move in moves:
+        _check_move(move, linked=True)
+    # A combination directory can itself start with "run_" or "job_".
+    # Legacy cleanup must never delete results belonging to its nested runs.
+    if {m.source for m in moves} != set(job.rglob("*.root")):
+        raise OSError(f"ROOT files changed in {job}")
+
+
 def execute_plan(plan: MovePlan, *, preserve_jobs: bool = False) -> int:
     parents: dict[Path, list[FileMove]] = {}
-    for m in plan.moves:
-        parents.setdefault(m.parent_dir, []).append(m)
+    for move in plan.moves:
+        parents.setdefault(move.parent_dir, []).append(move)
 
-    exit_code = 1 if plan.collisions else 0
+    exit_code = int(plan.failed)
     for parent_dir, moves in sorted(parents.items()):
-        dest_dir = parent_dir / "root_files"
+        created: list[FileMove] = []
+        jobs: dict[Path, list[FileMove]] = {}
         try:
-            dest_dir.mkdir(exist_ok=True)
-        except OSError as e:
-            print(f"ERROR: {parent_dir.name}: cannot create root_files/: {e}", file=sys.stderr)
+            with _directory(parent_dir) as parent_fd, suppress(FileExistsError):
+                os.mkdir("root_files", dir_fd=parent_fd)
+            for move in moves:
+                with _directory(move.job_dir) as src_fd, _directory(move.dest.parent) as dst_fd:
+                    _check_move(move, linked=False)
+                    os.link(
+                        move.source.name,
+                        move.dest.name,
+                        src_dir_fd=src_fd,
+                        dst_dir_fd=dst_fd,
+                        follow_symlinks=False,
+                    )
+                created.append(move)
+                jobs.setdefault(move.job_dir, []).append(move)
+
+            # Validate the whole parent before deleting anything in any of its jobs.
+            for job, job_moves in jobs.items():
+                _check_job(job, job_moves)
+        except OSError as error:
+            print(f"ERROR: {parent_dir.name}: {error}", file=sys.stderr)
+            _rollback(created)
             exit_code = 1
             continue
 
-        created_destinations: list[tuple[Path, tuple[int, int]]] = []
-        parent_failed = False
-        for m in moves:
+        deleted = 0
+        for job, job_moves in jobs.items():
             try:
-                os.link(m.source, m.dest)
-                stat = m.dest.stat()
-                created_destinations.append((m.dest, (stat.st_dev, stat.st_ino)))
-            except OSError as e:
-                print(f"ERROR: {parent_dir.name}/{m.source.name}: {e}", file=sys.stderr)
-                parent_failed = True
+                if preserve_jobs:
+                    for move in job_moves:
+                        _remove_link(move, move.source)
+                else:
+                    with _directory(parent_dir) as parent_fd:
+                        _check_job(job, job_moves)
+                        if sys.version_info >= (3, 11):
+                            shutil.rmtree(job.name, dir_fd=parent_fd)
+                        else:
+                            shutil.rmtree(job)
+                    deleted += 1
+            except OSError as error:
+                print(f"ERROR: {job}: {error}", file=sys.stderr)
                 exit_code = 1
-                break
-
-        if parent_failed:
-            for dest, identity in reversed(created_destinations):
-                try:
-                    stat = dest.stat()
-                    if (stat.st_dev, stat.st_ino) == identity:
-                        dest.unlink()
-                except OSError as e:
-                    print(
-                        f"ERROR: {parent_dir.name}/{dest.name}: cannot roll back: {e}",
-                        file=sys.stderr,
-                    )
-            print(f"{parent_dir.name}: moved 0 files, deleted 0 job dirs")
-            continue
-
-        if preserve_jobs:
-            for move in moves:
-                try:
-                    move.source.unlink()
-                except OSError as error:
-                    print(f"ERROR: {move.source}: {error}", file=sys.stderr)
-                    exit_code = 1
-            print(f"{parent_dir.name}: collected {len(created_destinations)} files; kept job dirs")
-            continue
-
-        job_dirs_all = {m.job_dir for m in moves}
-        deleted_job_dirs = 0
-        for job_dir in job_dirs_all:
-            try:
-                shutil.rmtree(job_dir)
-                deleted_job_dirs += 1
-            except OSError as e:
-                print(f"ERROR: {parent_dir.name}/{job_dir.name}: {e}", file=sys.stderr)
-                exit_code = 1
-
-        print(
-            f"{parent_dir.name}: moved {len(created_destinations)} files, "
-            f"deleted {deleted_job_dirs} job dirs"
-        )
+        print(f"{parent_dir.name}: collected {len(created)} files, deleted {deleted} job dirs")
     return exit_code
 
 
@@ -232,19 +300,19 @@ def main(cwd: Path | None = None, *, preserve_jobs: bool = False) -> int:
     cwd = Path.cwd() if cwd is None else Path(cwd)
     plan = scan_all(cwd)
 
-    if not plan.moves and not plan.empty_jobs and not plan.collisions:
+    if not plan.moves and not plan.empty_jobs and not plan.failed:
         print("ERROR: no job_* or run_* directories found", file=sys.stderr)
         return 1
 
     display_plan(plan)
 
     if not plan.moves:
-        return 1 if plan.collisions else 0
+        return int(plan.failed)
 
     answer = input("Proceed? [y/N]: ").strip().lower()
     if answer != "y":
         print("Aborted.")
-        return 0
+        return int(plan.failed)
 
     return execute_plan(plan, preserve_jobs=preserve_jobs)
 

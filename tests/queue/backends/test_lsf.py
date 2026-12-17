@@ -109,6 +109,22 @@ def test_generate_script_propagates_fluka_exit_status(tmp_path):
     assert 'exit "$rc"' in content
 
 
+def test_script_does_not_run_elsewhere_if_job_directory_disappears(tmp_path):
+    job = tmp_path / "job"
+    job.mkdir()
+    fake = tmp_path / "rfluka"
+    fake.write_text("#!/bin/bash\ntouch ran\n")
+    fake.chmod(0o755)
+    script = BACKEND.generate_script(
+        JobInfo("sim.inp", 1, str(tmp_path), None), str(job), make_args()
+    )
+    job.rename(tmp_path / "moved")
+    result = subprocess.run(["bash", tmp_path / "moved" / os.path.basename(script)], cwd=tmp_path)
+    assert result.returncode != 0
+    assert not (tmp_path / "ran").exists()
+    assert not (tmp_path / ".fluka_status").exists()
+
+
 def test_submit_dry_run_returns_string():
     job_info = JobInfo("sim_0001.inp", 1, "/usr/local/fluka/bin", None)
     result = BACKEND.submit("/tmp/job_0001.sh", job_info, make_args(dry_run=True))

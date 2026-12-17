@@ -30,28 +30,43 @@ _SCRIPT_TEMPLATE = Template("""\
 
 FARM_OUT=$farm_out
 JOB_DIR=$job_dir
+STATUS="$$FARM_OUT/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID.fluka_status"
 
-cd "/scratch/slurm/$$SLURM_JOB_ID"
+finish() {
+    local rc=$$?
+    echo "FLUKA_STATUS rc=$$rc" > "$$STATUS" || exit 1
+    exit "$$rc"
+}
+trap finish EXIT
 
-# copia il .err di FLUKA ogni 30 secondi
+# Isolate this run even if the scheduler's scratch directory is shared.
+SCRATCH=$${SLURM_TMPDIR:-/scratch/slurm/$$SLURM_JOB_ID}
+WORK_DIR=$$(mktemp -d "$$SCRATCH/fluka.XXXXXXXX") || exit 1
+cd "$$WORK_DIR" || exit 1
+
+# Mirror FLUKA diagnostics while the job runs.
 while true; do
     cp fluka_*/*.err "$$FARM_OUT/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID-live.err" 2>/dev/null
     sleep 30
-done &
+done > /dev/null 2>&1 &
 WATCHER_PID=$$!
 
 echo
 echo Launching FLUKA run...
 $fluka_command
 rc=$$?
-echo "FLUKA_STATUS rc=$$rc" > "$$FARM_OUT/$$USER/$$SLURM_JOB_NAME-$$SLURM_JOB_ID.fluka_status"
-
 kill $$WATCHER_PID 2>/dev/null
 
-echo
-echo "Job completed. Transferring files to $$JOB_DIR"
-
-mv ./*.root "$$JOB_DIR"
+# ROOT is optional. RESNUCLEi analysis also needs raw units such as sim001_fort.21.
+shopt -s nullglob
+for file in ./*.root ./*.rnc ./*.[0-9]*; do
+    [[ -f "$$file" && ! -L "$$file" ]] || continue
+    # mv -n may report success when it skipped an existing destination.
+    if ! mv -n "$$file" "$$JOB_DIR/" || [[ -e "$$file" ]]; then
+        echo "Cannot transfer $$file to $$JOB_DIR" >&2
+        if (( rc == 0 )); then rc=1; fi
+    fi
+done
 exit "$$rc"
 """)
 
@@ -202,9 +217,9 @@ class SlurmBackend(QueueBackend):
         args.queue = queue_name
 
     def _sentinel_path(self, job):
-        from pathlib import Path
-
         e = job.extra
+        if not all(isinstance(e.get(k), str) and e[k] for k in ("farm_out", "user", "job_name")):
+            raise ValueError(f"Missing Slurm status metadata for job {job.job_id}")
         return Path(e["farm_out"]) / e["user"] / f"{e['job_name']}-{job.job_id}.fluka_status"
 
     def _queue_state(self, job):

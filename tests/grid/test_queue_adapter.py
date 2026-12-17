@@ -193,7 +193,8 @@ def test_build_submission_config_ts_minimal():
     assert config.queue is None
 
 
-def test_submit_run_ts_dry_run(tmp_path):
+def test_submit_run_ts_dry_run(tmp_path, monkeypatch):
+    monkeypatch.setattr("fluka.queue.backends.ts.task_spooler_command", lambda: "ts")
     run_dir = tmp_path / "c1" / "run_0001"
     run_dir.mkdir(parents=True)
     (run_dir / "simulation_0001.inp").write_text("RANDOMIZ 1. 1.\n")

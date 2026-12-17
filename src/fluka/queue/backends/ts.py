@@ -1,14 +1,32 @@
 import shlex
+import shutil
 import subprocess
 from argparse import ArgumentParser
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fluka.queue.backends.base import JobInfo, QueueBackend
+from fluka.queue.backends.base import JobInfo, QueueBackend, validate_positive_int
 from fluka.queue.core.display import COLORS
 
 if TYPE_CHECKING:
     from fluka.queue.core.config import SubmissionConfig
+
+
+def task_spooler_command() -> str:
+    """Prefer Debian's tsp when installed, since ts there can be a timestamp filter."""
+    return "tsp" if shutil.which("tsp") else "ts"
+
+
+def _run_ts(cmd: list[str]) -> str:
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"{cmd[0]} exited with {result.returncode}")
+    return result.stdout.strip() or result.stderr.strip()
+
+
+def set_ts_slots(max_parallel: int) -> None:
+    validate_positive_int("ts", "max_parallel", max_parallel)
+    _run_ts([task_spooler_command(), "-S", str(max_parallel)])
 
 
 class TSBackend(QueueBackend):
@@ -30,34 +48,30 @@ class TSBackend(QueueBackend):
         )
         fluka_cmd = shlex.join(fluka_parts)
         if input_path.is_absolute():
-            fluka_cmd = f"cd {shlex.quote(str(input_path.parent))} && {fluka_cmd}"
-        wrapped = f'{fluka_cmd}; rc=$?; echo "FLUKA_STATUS rc=$rc" > ./.fluka_status; exit "$rc"'
-        cmd_list = ["ts", "bash", "-c", wrapped]
+            fluka_cmd = f"cd {shlex.quote(str(input_path.parent))} || exit 1; {fluka_cmd}"
+        wrapped = (
+            f"{fluka_cmd}; rc=$?; "
+            'echo "FLUKA_STATUS rc=$rc" > ./.fluka_status || exit 1; exit "$rc"'
+        )
+        cmd_list = [task_spooler_command(), "bash", "-c", wrapped]
 
         if args.dry_run:
             return f"[dry run] {' '.join(cmd_list)}"
-        result = subprocess.run(cmd_list, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip())
-        return result.stdout.strip()
+        return _run_ts(cmd_list)
 
     def _sentinel_path(self, job):
-        from pathlib import Path
-
         return Path(job.run_dir) / ".fluka_status"
 
     def _queue_state(self, job):
-        from fluka.run.status import RUNNING
+        from fluka.run.status import PENDING, RUNNING
 
         try:
-            r = subprocess.run(["tsp", "-s", job.job_id], capture_output=True, text=True)
-        except (FileNotFoundError, OSError):
-            # task-spooler not installed on this host; fall back to sentinel-based state.
+            state = _run_ts([task_spooler_command(), "-s", job.job_id]).lower()
+        except (OSError, RuntimeError):
             return None
-        if r.returncode != 0:
-            return None
-        out = (r.stdout + r.stderr).lower()
-        if "running" in out or "queued" in out or "allocating" in out:
+        if state in ("queued", "allocating"):
+            return PENDING
+        if state == "running":
             return RUNNING
         return None
 

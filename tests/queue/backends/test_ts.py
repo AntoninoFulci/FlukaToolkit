@@ -1,4 +1,5 @@
 import shlex
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -70,7 +71,8 @@ def test_submit_absolute_input_runs_from_its_job_directory(tmp_path):
     assert "sim_0001.inp" in result
 
 
-def test_submit_calls_ts():
+def test_submit_calls_ts(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda cmd: None)
     job_info = JobInfo("sim_0001.inp", 1, "/usr/local/fluka/bin", None)
     with patch("subprocess.run") as mock_run:
         mock_run.return_value.returncode = 0
@@ -79,6 +81,18 @@ def test_submit_calls_ts():
     assert "3" in result
     assert mock_run.call_args[0][0][0] == "ts"
     assert "rfluka" in " ".join(mock_run.call_args[0][0])
+
+
+def test_missing_job_directory_does_not_overwrite_unrelated_sentinel(tmp_path):
+    sentinel = tmp_path / ".fluka_status"
+    sentinel.write_text("original")
+    info = JobInfo(str(tmp_path / "gone" / "sim.inp"), 1, "/fluka", None)
+    with patch("subprocess.run") as run:
+        run.return_value.returncode = 0
+        BACKEND.submit(None, info, make_args())
+    result = subprocess.run(run.call_args.args[0][1:], cwd=tmp_path)
+    assert result.returncode != 0
+    assert sentinel.read_text() == "original"
 
 
 def test_submit_raises_on_failure():

@@ -1,16 +1,15 @@
+import os
 import subprocess
 import sys
 from io import StringIO
-from pathlib import Path
+
+import pytest
 
 from fluka.queue.collect_results import (
     display_plan,
     execute_plan,
     scan_all,
 )
-
-SCRIPT = Path(__file__).resolve().parent.parent / "collect_results.py"
-
 
 # ── helpers ────────────────────────────────────────────────────────────────────
 
@@ -189,6 +188,128 @@ def test_destination_created_after_scan_is_never_overwritten(tmp_path):
     assert execute_plan(plan) == 1
     assert dest.read_bytes() == b"created-after-scan"
     assert (tmp_path / "SimLead" / "job_0001" / "dump.root").exists()
+
+
+@pytest.mark.parametrize("kind", ["parent", "job", "source", "destination", "dangling"])
+@pytest.mark.parametrize("replace_after_scan", [False, True])
+def test_symlinks_never_collect_from_another_run(tmp_path, kind, replace_after_scan):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}, "other": {"job_0001": ["a.root"]}})
+    output = tmp_path / "output"
+    other = tmp_path / "other"
+    plan = scan_all(output)
+    path = {
+        "parent": output,
+        "job": output / "job_0001",
+        "source": output / "job_0001" / "a.root",
+        "destination": output / "root_files",
+        "dangling": output / "root_files" / "a.root",
+    }[kind]
+    if path.exists():
+        path.rename(tmp_path / "original")
+    if kind == "dangling":
+        path.parent.mkdir()
+    target = other if kind == "destination" else other / path.relative_to(output)
+    path.symlink_to(target, target_is_directory=kind not in ("source", "dangling"))
+    if not replace_after_scan:
+        plan = scan_all(output)
+        assert not plan.moves
+
+    assert execute_plan(plan, preserve_jobs=True) == 1
+    assert (other / "job_0001" / "a.root").is_file()
+    assert not (other / "a.root").exists()
+    assert not (other / "root_files").exists()
+
+
+def test_scan_skips_symlinked_combo(tmp_path):
+    make_tree(tmp_path, {"other": {"job_0001": ["a.root"]}})
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "combo").symlink_to(tmp_path / "other", target_is_directory=True)
+    assert not scan_all(output).moves
+
+
+@pytest.mark.parametrize("preserve_jobs", [False, True])
+def test_replacement_after_linking_preserves_both_versions(tmp_path, monkeypatch, preserve_jobs):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}})
+    plan = scan_all(tmp_path)
+    move = plan.moves[0]
+    link = os.link
+
+    def replace_source(*args, **kwargs):
+        link(*args, **kwargs)
+        move.source.unlink()
+        move.source.write_bytes(b"replacement")
+
+    monkeypatch.setattr(os, "link", replace_source)
+    assert execute_plan(plan, preserve_jobs=preserve_jobs) == 1
+    assert move.source.read_bytes() == b"replacement"
+    assert move.dest.read_bytes() == b"x" * 100
+
+
+def test_late_result_prevents_job_deletion(tmp_path):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}})
+    plan = scan_all(tmp_path)
+    move = plan.moves[0]
+    late = move.job_dir / "late.root"
+    late.write_bytes(b"late")
+    assert execute_plan(plan) == 1
+    assert move.source.exists() and late.read_bytes() == b"late"
+    assert not move.dest.exists()
+
+
+def test_replaced_job_directory_is_not_deleted_even_if_results_are_hard_links(tmp_path):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}})
+    plan = scan_all(tmp_path)
+    move = plan.moves[0]
+    original = move.job_dir.rename(tmp_path / "original")
+    move.job_dir.mkdir()
+    os.link(original / "a.root", move.source)
+    marker = move.job_dir / "new.inp"
+    marker.write_text("new input")
+    assert execute_plan(plan) == 1
+    assert marker.read_text() == "new input"
+
+
+def test_link_cannot_be_redirected_to_other_directory(tmp_path, monkeypatch):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"]}})
+    plan = scan_all(tmp_path)
+    move = plan.moves[0]
+    other = tmp_path / "other"
+    other.mkdir()
+    link = os.link
+
+    def redirect_link(*args, **kwargs):
+        move.dest.parent.rename(tmp_path / "original")
+        move.dest.parent.symlink_to(other, target_is_directory=True)
+        link(*args, **kwargs)
+
+    monkeypatch.setattr(os, "link", redirect_link)
+    assert execute_plan(plan) == 1
+    assert move.source.exists()
+    assert not (other / "a.root").exists()
+
+
+def test_rollback_does_not_follow_replaced_destination_directory(tmp_path, monkeypatch):
+    make_tree(tmp_path, {"output": {"job_0001": ["a.root"], "job_0002": ["b.root"]}})
+    plan = scan_all(tmp_path)
+    first = plan.moves[0]
+    other = tmp_path / "other"
+    other.mkdir()
+    unrelated = other / "a.root"
+    os.link(first.source, unrelated)
+    link = os.link
+
+    def swap_destination(*args, **kwargs):
+        if first.dest.parent.is_symlink():
+            raise OSError("second link failed")
+        link(*args, **kwargs)
+        first.dest.parent.rename(tmp_path / "original")
+        first.dest.parent.symlink_to(other, target_is_directory=True)
+
+    monkeypatch.setattr(os, "link", swap_destination)
+    assert execute_plan(plan) == 1
+    assert unrelated.exists()
+    assert all(m.source.exists() for m in plan.moves)
 
 
 def test_scan_cwd_with_no_job_dirs_returns_empty_plan(tmp_path):
@@ -412,3 +533,13 @@ def test_collection_preserves_analysis_inputs_when_requested(tmp_path):
     assert (job_dir / ".fluka_status").exists()
     assert not (job_dir / "a.root").exists()
     assert (job_dir.parent / "root_files" / "a.root").read_bytes() == b"x" * 100
+
+
+def test_legacy_cleanup_cannot_delete_nested_runs(tmp_path):
+    make_tree(tmp_path, {"run_set": {"run_0001": ["dump.root"]}})
+    parent = tmp_path / "run_set"
+    summary = parent / "summary.root"
+    summary.write_bytes(b"summary")
+    assert execute_plan(scan_all(tmp_path)) == 1
+    assert summary.read_bytes() == b"summary"
+    assert (parent / "root_files" / "dump.root").read_bytes() == b"x" * 100

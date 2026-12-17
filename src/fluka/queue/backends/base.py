@@ -61,11 +61,12 @@ def read_sentinel(path) -> tuple[bool, int] | None:
     """Parse a 'FLUKA_STATUS rc=N' sentinel file. Return (True, rc) or None."""
     if path is None:
         return None
-    p = _Path(path)
-    if not p.exists():
+    try:
+        m = _SENTINEL_RE.fullmatch(_Path(path).read_text().strip())
+        return (True, int(m.group(1))) if m else None
+    except (OSError, ValueError):
+        # A missing, unreadable or incomplete marker cannot establish success.
         return None
-    m = _SENTINEL_RE.search(p.read_text())
-    return (True, int(m.group(1))) if m else None
 
 
 @dataclass

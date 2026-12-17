@@ -3,6 +3,7 @@ import pytest
 from fluka.queue.backends.base import (
     JobInfo,
     QueueBackend,
+    read_sentinel,
     validate_positive_int,
     validate_positive_memory,
     validate_safe_text,
@@ -40,6 +41,13 @@ def test_jobinfo_fields():
     assert ji == JobInfo(
         input_file="sim_0001.inp", iteration=1, fluka_path="/usr/bin", custom_exe=None
     )
+
+
+@pytest.mark.parametrize("data", [b"FLUKA_STATUS rc=0oops", b"FLUKA_STATUS rc=", b"\xff"])
+def test_unreadable_or_malformed_status_is_not_success(tmp_path, data):
+    path = tmp_path / ".fluka_status"
+    path.write_bytes(data)
+    assert read_sentinel(path) is None
 
 
 def test_cannot_instantiate_abstract_backend():

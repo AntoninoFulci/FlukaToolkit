@@ -29,13 +29,13 @@ _SCRIPT_TEMPLATE = Template("""\
 
 JOB_DIR=$job_dir
 
-cd "$$JOB_DIR"
+cd "$$JOB_DIR" || exit 1
 
 echo
 echo Launching FLUKA run...
 $fluka_command
 rc=$$?
-echo "FLUKA_STATUS rc=$$rc" > "$$JOB_DIR/.fluka_status"
+echo "FLUKA_STATUS rc=$$rc" > .fluka_status || exit 1
 exit "$$rc"
 """)
 

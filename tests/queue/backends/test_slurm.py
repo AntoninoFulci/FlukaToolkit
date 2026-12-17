@@ -111,6 +111,65 @@ def test_generate_script_propagates_fluka_exit_status(tmp_path):
     assert 'exit "$rc"' in content
 
 
+@pytest.mark.parametrize(
+    ("scenario", "exit_code"),
+    [("success", 0), ("no-root", 0), ("collision", 1), ("no-scratch", 1), ("fluka-error", 42)],
+)
+def test_script_stages_only_job_outputs_before_recording_status(tmp_path, scenario, exit_code):
+    scratch = tmp_path / "shared scratch"
+    if scenario != "no-scratch":
+        scratch.mkdir()
+        (scratch / "unrelated.root").write_text("keep")
+    job = tmp_path / "job"
+    job.mkdir()
+    if scenario == "collision":
+        (job / "out.root").write_text("existing")
+    farm = tmp_path / "farm"
+    (farm / "tester").mkdir(parents=True)
+    sentinel = farm / "tester" / "sim.inp-123.fluka_status"
+    fluka = tmp_path / "rfluka"
+    fluka.write_text(
+        "#!/bin/bash\n"
+        'echo ran > "$JOB_MARKER"\n'
+        "if [[ $SCENARIO == fluka-error ]]; then exit 42; fi\n"
+        "if [[ $SCENARIO != no-root ]]; then echo result > out.root; fi\n"
+        "touch sim001_fort.21 fort.22 merged_23.rnc\n"
+    )
+    fluka.chmod(0o755)
+    script = BACKEND.generate_script(
+        JobInfo("sim.inp", 1, str(tmp_path), None), str(job), make_args(farm_out=str(farm))
+    )
+    env = dict(
+        os.environ,
+        SLURM_JOB_ID="123",
+        SLURM_JOB_NAME="sim.inp",
+        SLURM_TMPDIR=str(scratch),
+        USER="tester",
+        SCENARIO=scenario,
+        JOB_MARKER=str(tmp_path / "ran"),
+    )
+    result = subprocess.run(
+        ["bash", script],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+
+    assert result.returncode == exit_code
+    assert sentinel.read_text().strip() == f"FLUKA_STATUS rc={exit_code}"
+    assert (tmp_path / "ran").exists() == (scenario != "no-scratch")
+    if scenario != "no-scratch":
+        assert (scratch / "unrelated.root").read_text() == "keep"
+    if scenario == "collision":
+        assert (job / "out.root").read_text() == "existing"
+    if exit_code == 0:
+        assert (job / "out.root").exists() == (scenario == "success")
+        for name in ("sim001_fort.21", "fort.22", "merged_23.rnc"):
+            assert (job / name).is_file()
+
+
 def test_submit_dry_run(tmp_path):
     job_info = JobInfo("sim_0001.inp", 1, "/usr/local/fluka/bin", None)
     result = BACKEND.submit(
