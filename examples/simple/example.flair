@@ -2,7 +2,7 @@
 Version: 300
 Mode: fluka
 Title: FlukaToolkit Example file
-md5: 5acdd9cdc8c2eaa33b5fcca37273b1f0
+md5: d65e5cc4a873b6585c79788237ca90d6
 Input:
 TITLE
 	FlukaToolkit Example file
@@ -50,9 +50,11 @@ PHYSICS COALESCE 1
 PHOTONUC ELECTNUC 1111,,, VACUUM @LASTMAT
 *Associates selected scoring detectors with user-defined decay times
 DCYSCORE RESNUCLE 1,,, det0
-DCYSCORE , 2
+DCYSCORE RESNUCLE 2,,, det1
 RESNUCLE det0 3 -21,,, TARGET
 RESNUCLE det1 3 -22,,, TARGET
+USRICALL
+USROCALL
 USERDUMP dump 100 99 0 1
 *Set the random number seed
 RANDOMIZ , 1.0

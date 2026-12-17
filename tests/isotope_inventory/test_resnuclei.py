@@ -28,6 +28,13 @@ def test_fortran_read_eof_returns_none():
     assert fortran_read(f) is None
 
 
+@pytest.mark.parametrize("operation", [fortran_read, fortran_skip])
+@pytest.mark.parametrize("marker", [b"\x04\x00", struct.pack("=i", -1)])
+def test_invalid_fortran_record_markers_raise_io_errors(operation, marker):
+    with pytest.raises(OSError, match="Fortran"):
+        operation(io.BytesIO(marker))
+
+
 def test_fortran_skip_skips_first_reads_second():
     block1 = make_block(b"first_block_")
     block2 = make_block(b"second_block")
@@ -55,6 +62,35 @@ def test_missing_evolution_decay_time_raises(tmp_path):
 
     with pytest.raises(OSError, match="decay time"):
         Resnuclei(str(path))
+
+
+def test_yield_per_primary_is_never_reported_as_activity(tmp_path):
+    from fluka.isotope_inventory.reader import read_resnuclei_file
+
+    base = struct.pack("=80s32sfi", b"title", b"time", 1.0, 100)
+    detector = struct.pack("=i10siif3i", 1, b"detector", 3, 3, 1.0, 1, 1, 0)
+    path = tmp_path / "yield.rnc"
+    path.write_bytes(make_block(base) + make_block(detector) + make_block(struct.pack("=f", 0.1)))
+
+    with pytest.raises(ValueError, match="yield.rnc.*DCYSCORE"):
+        read_resnuclei_file(path, [(1, 3)], {})
+
+
+def test_truncated_statistics_are_not_treated_as_zero_uncertainty(tmp_path):
+    from fluka.isotope_inventory.reader import read_resnuclei_file
+
+    blocks = [
+        struct.pack("=80s32sfi", b"title", b"time", 1.0, -100),
+        struct.pack("=i", 0),
+        struct.pack("=i10siif3i", 1, b"detector", 3, 3, 1.0, 1, 1, 0),
+        struct.pack("=f", 0.0),
+        struct.pack("=f", 100.0),
+        struct.pack("=10si", b"STATISTICS", 1),
+    ]
+    path = tmp_path / "truncated.rnc"
+    path.write_bytes(b"".join(make_block(block) for block in blocks))
+    with pytest.raises(OSError, match="statistics"):
+        read_resnuclei_file(path, [(1, 3)], {})
 
 
 def test_first_detector_activity_uses_its_own_cooling_time(tmp_path):

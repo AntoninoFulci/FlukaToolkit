@@ -15,26 +15,34 @@ StatisticBlocks: TypeAlias = tuple[
 ]
 
 
-def fortran_read(f: BinaryIO) -> bytes | None:
-    blen = f.read(4)
-    if not blen:
+def _record_size(f: BinaryIO) -> int | None:
+    marker = f.read(4)
+    if not marker:
         return None
-    (size,) = struct.unpack("=i", blen)
+    if len(marker) != 4:
+        raise OSError("Truncated Fortran record marker")
+    (size,) = struct.unpack("=i", marker)
+    if size < 0:
+        raise OSError("Negative Fortran record size")
+    return size
+
+
+def fortran_read(f: BinaryIO) -> bytes | None:
+    size = _record_size(f)
+    if size is None:
+        return None
     data = f.read(size)
-    blen2 = f.read(4)
-    if blen != blen2:
+    if _record_size(f) != size:
         raise OSError("Reading Fortran block")
     return data
 
 
 def fortran_skip(f: BinaryIO) -> int:
-    blen = f.read(4)
-    if not blen:
+    size = _record_size(f)
+    if size is None:
         return 0
-    (size,) = struct.unpack("=i", blen)
     f.seek(size, 1)
-    blen2 = f.read(4)
-    if blen != blen2:
+    if _record_size(f) != size:
         raise OSError("Skipping Fortran block")
     return size
 
@@ -167,6 +175,8 @@ class Resnuclei:
                 size = det.zhigh * det.mhigh * 4
                 if size != fortran_skip(self._file):
                     raise OSError("Invalid RESNUCLEi file")
+        except struct.error as error:
+            raise OSError(f"{self.filename}: invalid RESNUCLEi header") from error
         finally:
             self._close()
 
@@ -207,6 +217,8 @@ class Resnuclei:
             Z = fortran_read(self._file)
             errZ = fortran_read(self._file)
             data = fortran_read(self._file)
+            if data is None:
+                raise OSError(f"{self.filename}: truncated RESNUCLEi statistics")
             iso = fortran_read(self._file) if self.nisomers else None
             return (total, A, errA, Z, errZ, data, iso)
         finally:

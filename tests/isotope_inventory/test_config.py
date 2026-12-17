@@ -164,3 +164,34 @@ analysis:
     view = resolve(sim_path, "analysis")
     with pytest.raises(ValueError, match="units"):
         load_analysis_config(view)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("run", None),
+        ("output", []),
+        ("executable", ""),
+        ("units", "21"),
+        ("units", [21.5]),
+        ("units", [True]),
+        ("units", [0]),
+        ("isotopes", [(27, 60)]),
+        ("isotopes", {27: 60.5}),
+        ("volume", 0),
+        ("volume", -1),
+        ("volume", float("nan")),
+        ("volume", float("inf")),
+    ],
+)
+def test_rejects_invalid_analysis_inputs(tmp_path, field, value):
+    view = {
+        "_general_output": tmp_path,
+        "run": ".",
+        "units": [21],
+        "isotopes": {27: 60},
+        "volume": 1.0,
+    }
+    view[field] = value
+    with pytest.raises(ValueError, match=f"analysis.{field}"):
+        load_analysis_config(view)

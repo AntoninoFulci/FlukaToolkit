@@ -102,3 +102,37 @@ def test_read_resnuclei_file_missing_stat_data_uses_zero_error(tmp_path):
 
     assert row is not None
     assert row["H-3 (% Error)"] == pytest.approx(0.0)
+
+
+def test_isotope_indices_use_z_as_fastest_axis_and_respect_bounds(tmp_path):
+    det = Detector(num=1, name="test", volume=2.0, mhigh=2, zhigh=2, nmzmin=-1)
+    path = tmp_path / "det.rnc"
+    path.touch()
+    with patch("fluka.isotope_inventory.reader.Resnuclei") as constructor:
+        resn = constructor.return_value
+        resn.detector = [det]
+        resn.tdecay = 0.0
+        resn.read_data.return_value = make_float_bytes(1.0, 2.0, 3.0, 4.0)
+        errors = make_float_bytes(0.10, 0.20, 0.30, 0.40)
+        resn.read_stat.return_value = (None, None, None, None, None, errors, None)
+        row = read_resnuclei_file(path, [(1, 1), (2, 4), (2, 5), (2, 6), (3, 6)], {})
+
+    assert row["H-1 (Bq)"] == 0.0
+    assert row["He-4 (Bq)"] == 4.0
+    assert row["He-5 (Bq)"] == 8.0
+    assert row["He-5 (% Error)"] == pytest.approx(40.0)
+    assert row["He-6 (Bq)"] == 0.0
+    assert row["Li-6 (Bq)"] == 0.0
+
+
+def test_short_statistics_block_is_rejected_even_for_first_isotope(tmp_path):
+    path = tmp_path / "truncated.rnc"
+    path.touch()
+    with patch("fluka.isotope_inventory.reader.Resnuclei") as constructor:
+        resn = constructor.return_value
+        resn.detector = [Detector(num=1, name="test", volume=1.0, mhigh=2, zhigh=1)]
+        resn.read_data.return_value = make_float_bytes(1.0, 2.0)
+        errors = make_float_bytes(0.10)
+        resn.read_stat.return_value = (None, None, None, None, None, errors, None)
+        with pytest.raises(OSError, match="statistics"):
+            read_resnuclei_file(path, [(1, 3)], {})

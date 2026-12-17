@@ -21,12 +21,11 @@ grid:
   runs_per_combo: 2         # -> 2 runs total
 
 analysis:
-  run: irrtime86400_current6240000000000000.0_matCOPPER/run_0001          # adjust to the real combo dir name after the grid runs
+  run: irrtime86400_current6240000000000000.0_matCOPPER/run_0001
   units: [21, 22]           # RESNUCLE detectors in example.inp
-  volume: 1000
+  volume: 785.3981634      # cm³, cylindrical target with radius 5 cm and length 10 cm
   isotopes:
-    31: 70
-    30: 69
+    29: 61                  # Cu-61 in the copper target
   output: isotopes.xlsx
 
 # ── To test the custom-exe + one-shot compile path, uncomment this ──

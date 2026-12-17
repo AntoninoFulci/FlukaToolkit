@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .config import AnalysisConfig
 from .excel import write_activity_workbook
@@ -11,41 +12,46 @@ from .reader import AnalysisRow, read_resnuclei_file
 
 def resolve_rnc(directory: Path, unit: int, executable: str) -> Path | None:
     """Return the .rnc file for `unit`, post-processing raw files if needed."""
-    candidates = sorted(directory.glob("*.rnc"))
     pat = re.compile(rf"(?<!\d){unit}(?!\d)")
-    existing = [p for p in candidates if pat.search(p.name)]
+    existing = sorted(p for p in directory.glob("*.rnc") if pat.search(p.name) and p.is_file())
     if existing:
         if len(existing) > 1:
             names = ", ".join(p.name for p in existing)
             print(f"[warn] unit {unit}: multiple .rnc match ({names}); using {existing[0].name}")
         return existing[0]
 
-    raw = sorted({*directory.glob(f"*.{unit}"), *directory.glob(f"fort.{unit}")})
+    raw = sorted(p for p in directory.glob(f"*.{unit}") if p.is_file())
     if not raw:
         return None
 
-    output_name = f"merged_{unit}.rnc"
-    stdin_input = "\n".join(str(f) for f in raw) + "\n\n" + output_name + "\n"
-    result = subprocess.run(
-        [executable],
-        input=stdin_input,
-        text=True,
-        capture_output=True,
-        cwd=directory,
-    )
-    (directory / f"{Path(executable).name}_{unit}.log").write_text(result.stdout + result.stderr)
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"{executable} failed for unit {unit} (exit {result.returncode}); "
-            f"see {executable}_{unit}.log"
+    out_path = directory / f"merged_{unit}.rnc"
+    log_path = directory / f"{Path(executable).name}_{unit}.log"
+    if Path(executable).name != executable:
+        executable = str((directory / executable).absolute())
+    # usrsuw writes scratch files (including fort.11) in its working directory.
+    # Keep them separate from raw units and publish only completed merges.
+    with TemporaryDirectory(dir=directory) as tmp:
+        work = Path(tmp)
+        result = subprocess.run(
+            [executable],
+            input="\n".join(f"../{p.name}" for p in raw) + f"\n\n{out_path.name}\n",
+            text=True,
+            capture_output=True,
+            cwd=work,
         )
-
-    out_path = directory / output_name
-    if not out_path.exists():
-        raise RuntimeError(
-            f"{executable} did not produce {output_name} for unit {unit}; "
-            f"see {executable}_{unit}.log"
-        )
+        log_path.write_text(result.stdout + result.stderr)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"{executable} failed for unit {unit} (exit {result.returncode}); see {log_path}"
+            )
+        merged = work / out_path.name
+        if not merged.is_file() or not merged.stat().st_size:
+            raise RuntimeError(
+                f"{executable} did not produce {out_path.name} for unit {unit}; see {log_path}"
+            )
+        for listing in work.glob(f"{out_path.stem}_*.lis"):
+            listing.replace(directory / listing.name)
+        merged.replace(out_path)
     return out_path
 
 

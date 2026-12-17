@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 from .physics import format_decay_time, half_life, isotope_symbol, molar_mass
-from .resnuclei import Resnuclei, unpack_array
+from .resnuclei import Resnuclei
 
 _AVOGADRO = 6.02214076e23
 
@@ -23,33 +23,23 @@ def read_resnuclei_file(
     resn = Resnuclei(str(path))
     if not resn.detector:
         return None
+    if not resn.evol:
+        raise ValueError(
+            f"{path}: RESNUCLEi reports yield per primary, not activity in Bq. "
+            "Assign a decay time to this detector with DCYSCORE."
+        )
     det = resn.detector[0]
     data = resn.read_data(0)
     if data is None:
         raise OSError(f"{path}: missing detector data block")
+    if len(data) != det.zhigh * det.mhigh * 4:
+        raise OSError(f"{path}: invalid detector data block size")
     stat = resn.read_stat(0)
-    fdata = unpack_array(data)
     stat_data = stat[5] if stat is not None else None
-    edata = unpack_array(stat_data) if stat_data is not None else None
-
-    zhigh = det.zhigh
-    mhigh = det.mhigh
-    nmzmin = det.nmzmin
-    volume = det.volume
-    amax = 2 * zhigh + mhigh + nmzmin
-
-    lookup: dict[tuple[int, int], tuple[float, float]] = {}
-    for a in range(1, amax + 1):
-        for z in range(zhigh):
-            z_actual = z + 1
-            m = a - 2 * z - nmzmin - 3
-            if m < 0 or m >= mhigh:
-                lookup[(z_actual, a)] = (0.0, 0.0)
-            else:
-                pos = z + m * zhigh
-                bq = fdata[pos] * volume
-                bq_err = (edata[pos] * fdata[pos] * volume) if edata is not None else 0.0
-                lookup[(z_actual, a)] = (bq, bq_err)
+    if stat_data is not None and len(stat_data) != len(data):
+        raise OSError(f"{path}: invalid statistics block size")
+    activities = memoryview(data).cast("f")
+    errors = memoryview(stat_data).cast("f") if stat_data is not None else None
 
     tdecay_s = float(resn.tdecay)
 
@@ -60,11 +50,18 @@ def read_resnuclei_file(
     }
     for z, a in requested_isotopes:
         sym = isotope_symbol(z, a)
-        bq, bq_err = lookup.get((z, a), (0.0, 0.0))
-        pct_err = (bq_err / bq * 100) if bq != 0 else 0.0
-        hl = half_life(z, a)
-        mm = molar_mass(z, a)
-        ug = (bq * mm * hl) / (_AVOGADRO * math.log(2)) * 1e6 if (hl > 0 and mm > 0) else 0.0
+        # Fortran stores Z fastest. The first N-Z bin is nmzmin + 1.
+        m = a - 2 * z - det.nmzmin - 1
+        bq = pct_err = ug = 0.0
+        if 1 <= z <= det.zhigh and 0 <= m < det.mhigh:
+            pos = z - 1 + m * det.zhigh
+            bq = activities[pos] * det.volume
+            if bq:
+                pct_err = errors[pos] * 100 if errors is not None else 0.0
+                hl = half_life(z, a)
+                mm = molar_mass(z, a)
+                if hl > 0 and mm > 0:
+                    ug = (bq * mm * hl) / (_AVOGADRO * math.log(2)) * 1e6
         row[f"{sym} (Bq)"] = bq
         row[f"{sym} (% Error)"] = pct_err
         row[f"{sym} (µg)"] = ug

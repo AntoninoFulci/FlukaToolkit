@@ -43,10 +43,9 @@ custom_exe:
 
 # ── fluka-analysis : RESNUCLEi → per-isotope activity/mass → Excel ──
 analysis:
-  run: irrtime86400_current6240000000000000.0/run_0001          # relative to general.output → results/irrtime86400_current6240000000000000.0/run_0001
+  run: irrtime86400_current6240000000000000.0/run_0001
   units: [21, 22]           # RESNUCLE detector units in example.inp
-  volume: 1000              # cm³
+  volume: 785.3981634      # cm³, cylindrical target with radius 5 cm and length 10 cm
   isotopes:                 # Z: A
-    31: 70
-    30: 69
+    29: 61                  # Cu-61 in the copper target
   output: isotopes.xlsx
